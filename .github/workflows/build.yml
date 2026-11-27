@@ -1,0 +1,38 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Скачивание кода репозитория
+        uses: actions/checkout@v4
+
+      - name: Установка Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Установка зависимостей и PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Сборка в exe
+        run: |
+          pyinstaller --noconfirm --onedir --console --name "massage_bot" `
+            --collect-all aiogram `
+            --collect-all gspread `
+            bot.py
+
+      - name: Загрузка готового exe в артефакты
+        uses: actions/upload-artifact@v4
+        with:
+          name: massage_bot_windows
+          path: dist/massage_bot/

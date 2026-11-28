@@ -12,6 +12,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     CallbackQuery,
+    FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
@@ -764,6 +765,31 @@ async def start_web_server():
     logging.info(f"Веб-сервер приема заявок с сайта запущен на порту {WEB_PORT}")
 
 
+@dp.message(Command("excel"))
+async def cmd_excel(message: Message):
+    """Отправляет актуальный файл Excel прямо в Telegram."""
+    if not sheets.LOCAL_FILE_PATH.exists():
+        await asyncio.to_thread(sheets.sync_from_yandex)
+
+    if sheets.LOCAL_FILE_PATH.exists():
+        await message.answer_document(
+            FSInputFile(sheets.LOCAL_FILE_PATH),
+            caption="📊 Актуальная таблица записей салона"
+        )
+    else:
+        await message.answer("Таблица пока пуста — записей ещё не было.")
+
+
+async def yandex_retry_worker():
+    """Фоновая задача: каждые 15 секунд проверяет, нужно ли дослать файл на Яндекс Диск."""
+    while True:
+        await asyncio.sleep(15)
+        if sheets.has_pending_upload():
+            ok = await asyncio.to_thread(sheets.retry_pending_upload)
+            if ok:
+                logging.info("Отложенная выгрузка на Яндекс Диск успешно выполнена!")
+
+
 # ===================== ТОЧКА ВХОДА =====================
 
 async def main():
@@ -778,6 +804,9 @@ async def main():
         await start_web_server()
     except Exception as e:
         logging.warning(f"Веб-сервер не запустился (возможно, порт занят): {e}")
+
+    # 2. Запускаем фоновую автодоотправку на Яндекс Диск (если файл был заблокирован)
+    asyncio.create_task(yandex_retry_worker())
 
     logging.info("Бот запущен и готов к работе...")
     await dp.start_polling(bot_instance)

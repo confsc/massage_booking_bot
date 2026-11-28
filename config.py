@@ -4,8 +4,12 @@ from dotenv import load_dotenv
 load_dotenv()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
-SPREADSHEET_ID = os.getenv("SPREADSHEET_ID", "").strip()
-CREDENTIALS_FILE = os.getenv("CREDENTIALS_FILE", "credentials.json").strip()
+
+# Токен Яндекс Диска (вместо сложного Google credentials.json)
+YANDEX_DISK_TOKEN = os.getenv("YANDEX_DISK_TOKEN", "").strip()
+
+# Имя файла на Яндекс Диске и локально
+EXCEL_FILE_NAME = os.getenv("EXCEL_FILE_NAME", "Записи_салона.xlsx").strip()
 
 # Доступные виды массажа
 SERVICES = [
@@ -15,7 +19,7 @@ SERVICES = [
     "Массаж спины и шеи (60 мин)",
 ]
 
-# Рабочие слоты: каждый час с 10:00 до 19:00 (салон работает до 20:00)
+# Рабочие слоты: каждый час с 10:00 до 19:00
 WORK_SLOTS = [f"{hour:02d}:00" for hour in range(10, 20)]
 
 MONTHS_RU = {

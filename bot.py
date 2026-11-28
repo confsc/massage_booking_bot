@@ -10,7 +10,7 @@ from aiogram.types import CallbackQuery, Message
 
 from config import BOT_TOKEN, MONTHS_RU, SERVICES, WORK_SLOTS
 import keyboards as kb
-import sheets
+import yandex_sheets as sheets
 
 logging.basicConfig(level=logging.INFO)
 
@@ -30,7 +30,6 @@ def format_date_ru(date_str: str) -> str:
     """Преобразует '2026-11-28' в '28 ноября 2026'."""
     dt = datetime.strptime(date_str, "%Y-%m-%d")
     month_name = MONTHS_RU[dt.month].lower()
-    # Склоняем название месяца для красивого вывода
     if dt.month in (3, 8):
         month_genitive = f"{month_name}а"
     else:
@@ -39,14 +38,14 @@ def format_date_ru(date_str: str) -> str:
 
 
 async def show_time_selection(callback: CallbackQuery, state: FSMContext, date_str: str):
-    """Загружает занятые слоты из Google Таблицы и показывает свободные."""
+    """Загружает занятые слоты из таблицы и показывает свободные."""
     try:
         booked_slots = await asyncio.to_thread(sheets.get_booked_slots, date_str)
     except Exception as exc:
-        logging.exception("Ошибка при чтении Google Таблицы")
+        logging.exception("Ошибка при чтении расписания")
         await callback.message.edit_text(
-            "⚠️ Не удалось получить расписание из Google Таблицы.\n"
-            f"Проверьте настройки доступа и попробуйте снова.\n\nОшибка: {exc}"
+            "⚠️ Не удалось получить расписание.\n"
+            f"Ошибка: {exc}"
         )
         return
 
@@ -229,7 +228,7 @@ async def back_to_times(callback: CallbackQuery, state: FSMContext):
     await show_time_selection(callback, state, data["date_str"])
 
 
-# ----------------- СОХРАНЕНИЕ В GOOGLE ТАБЛИЦУ -----------------
+# ----------------- СОХРАНЕНИЕ В ТАБЛИЦУ И НА ЯНДЕКС ДИСК -----------------
 @dp.callback_query(BookingState.confirming, F.data == "confirm:yes")
 async def confirm_booking(callback: CallbackQuery, state: FSMContext):
     data = await state.get_data()
@@ -239,7 +238,7 @@ async def confirm_booking(callback: CallbackQuery, state: FSMContext):
 
     await callback.answer("Сохраняю запись...")
 
-    # Повторная проверка прямо перед записью (защита от одновременной брони)
+    # Повторная проверка слота (защита от одновременной записи)
     try:
         booked_slots = await asyncio.to_thread(sheets.get_booked_slots, date_str)
         if time_str in booked_slots:
@@ -263,9 +262,9 @@ async def confirm_booking(callback: CallbackQuery, state: FSMContext):
             tg_username=tg_username,
         )
     except Exception as exc:
-        logging.exception("Ошибка при записи в Google Таблицу")
+        logging.exception("Ошибка при сохранении записи")
         await callback.message.edit_text(
-            f"⚠️ Произошла ошибка при сохранении в таблицу: {exc}"
+            f"⚠️ Произошла ошибка при сохранении: {exc}"
         )
         return
 
@@ -277,7 +276,7 @@ async def confirm_booking(callback: CallbackQuery, state: FSMContext):
         f"💆 <b>Услуга:</b> {service}\n"
         f"📅 <b>Дата:</b> {pretty_date}\n"
         f"⏰ <b>Время:</b> {time_str}\n\n"
-        "Ждём вас в нашем салоне! Чтобы создать ещё одну запись, нажмите /start.",
+        "Запись сохранена в расписании. Ждём вас в нашем салоне!",
         parse_mode="HTML",
     )
 

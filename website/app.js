@@ -67,7 +67,7 @@ function setupDateAndSlots() {
   });
 }
 
-// Загружаем занятые и свободные часы с сервера бота (или fallback)
+// Загружаем занятые и свободные часы с сервера бота (мгновенно рисуем слоты, затем обновляем занятые)
 async function loadSlotsForDate(dateStr) {
   const grid = document.getElementById("timeSlotsGrid");
   const hiddenTime = document.getElementById("bookingTime");
@@ -75,33 +75,39 @@ async function loadSlotsForDate(dateStr) {
   if (!grid || !hiddenTime) return;
 
   hiddenTime.value = "";
-  grid.innerHTML = "";
-  if (hint) hint.textContent = "проверка расписания...";
-
-  let allSlots = DEFAULT_WORK_SLOTS;
-  let bookedSlots = [];
-  let liveConnected = false;
+  renderSlotButtons(grid, hiddenTime, DEFAULT_WORK_SLOTS, []);
+  if (hint) hint.textContent = "(синхронизация...)";
 
   try {
-    const resp = await fetch(`http://localhost:8080/api/slots?date=${encodeURIComponent(dateStr)}`);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2000);
+    const resp = await fetch(`http://localhost:8080/api/slots?date=${encodeURIComponent(dateStr)}`, {
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+
     if (resp.ok) {
       const data = await resp.json();
-      allSlots = data.all || DEFAULT_WORK_SLOTS;
-      bookedSlots = data.booked || [];
-      liveConnected = true;
+      const allSlots = data.all || DEFAULT_WORK_SLOTS;
+      const bookedSlots = data.booked || [];
+      renderSlotButtons(grid, hiddenTime, allSlots, bookedSlots);
+
+      if (hint) {
+        const freeCount = allSlots.filter(s => !bookedSlots.includes(s)).length;
+        hint.textContent = freeCount > 0 ? `(свободно ${freeCount} из ${allSlots.length})` : "(мест нет)";
+      }
+      return;
     }
   } catch (_) {
-    // Если локальный бот не запущен — показываем стандартные слоты
+    // Локальный бот недоступен или таймаут — оставляем стандартные кнопки активными
   }
 
-  if (hint) {
-    if (liveConnected) {
-      const freeCount = allSlots.filter(s => !bookedSlots.includes(s)).length;
-      hint.textContent = freeCount > 0 ? `(свободно ${freeCount} из ${allSlots.length})` : "(мест нет)";
-    } else {
-      hint.textContent = "(выберите удобный час)";
-    }
-  }
+  if (hint) hint.textContent = "(выберите удобный час)";
+}
+
+function renderSlotButtons(grid, hiddenTime, allSlots, bookedSlots) {
+  const previousSelected = hiddenTime.value;
+  grid.innerHTML = "";
 
   allSlots.forEach(slot => {
     const btn = document.createElement("button");
@@ -113,7 +119,13 @@ async function loadSlotsForDate(dateStr) {
     if (isBooked) {
       btn.disabled = true;
       btn.title = "Это время уже занято";
+      if (previousSelected === slot) {
+        hiddenTime.value = "";
+      }
     } else {
+      if (previousSelected === slot) {
+        btn.classList.add("selected");
+      }
       btn.addEventListener("click", () => {
         grid.querySelectorAll(".slot-btn").forEach(b => b.classList.remove("selected"));
         btn.classList.add("selected");

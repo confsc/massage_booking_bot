@@ -218,8 +218,14 @@
           </div>
 
           <div class="form-field">
-            <label for="preferredTime">Удобный день и время</label>
-            <input type="text" id="preferredTime" placeholder="Например, суббота после 15:00">
+            <label for="bookingDate">Дата посещения</label>
+            <input type="date" id="bookingDate" required>
+          </div>
+
+          <div class="form-field">
+            <label>Свободное время <span id="slotsStatusHint" class="slots-hint"></span></label>
+            <div id="timeSlotsGrid" class="slots-grid"></div>
+            <input type="hidden" id="bookingTime" required>
           </div>
 
           <button type="submit" id="submitBtn" class="btn btn-primary btn-block">

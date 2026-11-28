@@ -67,7 +67,7 @@ def _save_user_cache(cache: dict) -> None:
         logging.warning(f"Не удалось сохранить кэш пользователей: {exc}")
 
 
-async def save_user_data(user_id: int, state: FSMContext, **kwargs) -> dict:
+async def save_user_data(user_id: int, state: FSMContext, tg_identifier: str | None = None, **kwargs) -> dict:
     """Сохраняет данные и в FSMContext, и на диск, чтобы кнопки не умирали после перезапуска бота."""
     await state.update_data(**kwargs)
     data = await state.get_data()
@@ -76,9 +76,26 @@ async def save_user_data(user_id: int, state: FSMContext, **kwargs) -> dict:
     uid = str(user_id)
     user_entry = cache.get(uid, {})
     user_entry.update(data)
+    user_entry["chat_id"] = user_id
+    if tg_identifier:
+        user_entry["tg_identifier"] = tg_identifier
     cache[uid] = user_entry
     _save_user_cache(cache)
     return user_entry
+
+
+def find_chat_id_by_tg_identifier(tg_identifier: str) -> int | None:
+    """Находит числовой chat_id клиента по его @username или id:123 для отправки напоминания."""
+    if tg_identifier.startswith("id:"):
+        try:
+            return int(tg_identifier.split(":", 1)[1])
+        except ValueError:
+            return None
+    cache = _load_user_cache()
+    for uid, entry in cache.items():
+        if entry.get("tg_identifier") == tg_identifier:
+            return entry.get("chat_id") or int(uid)
+    return None
 
 
 async def get_user_data_safe(user_id: int, state: FSMContext) -> dict:
@@ -224,21 +241,85 @@ async def show_time_selection(callback: CallbackQuery, state: FSMContext, date_s
     )
 
 
-# ===================== КОМАНДА /admin =====================
+# ===================== КОМАНДА /admin И ПАНЕЛЬ РУКОВОДИТЕЛЯ =====================
 
 @dp.message(Command("admin"))
 async def cmd_admin(message: Message):
-    """Назначает пользователя администратором, куда шлются все заявки с сайта."""
+    """Назначает пользователя администратором и открывает панель управления."""
     user_id = str(message.from_user.id)
     update_admin_id_in_files(user_id)
 
     await message.answer(
-        "👑 <b>Вы успешно назначены администратором салона!</b>\n\n"
-        f"🆔 Ваш Telegram ID: <code>{user_id}</code>\n\n"
-        "🔔 Теперь <b>любая заявка</b>, отправленная клиентом через сайт, будет мгновенно прилетать вам в этот диалог с кнопками быстрого звонка и связи в WhatsApp!\n\n"
-        "Попробуйте прямо сейчас открыть сайт и отправить тестовую заявку!",
-        parse_mode="HTML"
+        "👑 <b>Панель руководителя / администратора</b>\n\n"
+        f"🆔 Ваш Telegram ID: <code>{user_id}</code> (уведомления подключены)\n\n"
+        "🔔 Сюда мгновенно прилетают новые заявки с сайта и из бота.\n"
+        "Выберите действие:",
+        parse_mode="HTML",
+        reply_markup=kb.admin_panel_keyboard(),
     )
+
+
+async def _format_day_schedule(date_str: str, title: str) -> str:
+    rows = await asyncio.to_thread(sheets.get_bookings_for_date, date_str)
+    pretty = format_date_ru(date_str)
+    if not rows:
+        return f"📅 <b>{title} ({pretty})</b>\n\nЗаписей пока нет — все слоты свободны."
+
+    lines = [f"📅 <b>{title} ({pretty})</b>\nВсего записей: <b>{len(rows)}</b>\n"]
+    for r in rows:
+        svc = html.escape(str(r[1]))
+        t = html.escape(str(r[3]))
+        client = html.escape(str(r[4]))
+        tg = html.escape(str(r[5]))
+        lines.append(f"• <b>{t}</b> — {client} ({tg})\n  <i>{svc}</i>")
+    return "\n".join(lines)
+
+
+@dp.callback_query(F.data == "adm:today")
+async def adm_today(callback: CallbackQuery):
+    await callback.answer("Загружаю расписание...")
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    text = await _format_day_schedule(today_str, "Записи на сегодня")
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb.admin_panel_keyboard())
+
+
+@dp.callback_query(F.data == "adm:tomorrow")
+async def adm_tomorrow(callback: CallbackQuery):
+    await callback.answer("Загружаю расписание...")
+    from datetime import timedelta
+    tmrw_str = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+    text = await _format_day_schedule(tmrw_str, "Записи на завтра")
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb.admin_panel_keyboard())
+
+
+@dp.callback_query(F.data == "adm:stats")
+async def adm_stats(callback: CallbackQuery):
+    await callback.answer("Считаю статистику...")
+    stats = await asyncio.to_thread(sheets.get_salon_stats)
+    text = (
+        "📊 <b>Сводка по салону</b>\n\n"
+        f"• Записей на сегодня: <b>{stats['today']}</b>\n"
+        f"• Записей на завтра: <b>{stats['tomorrow']}</b>\n"
+        f"• Всего в расписании: <b>{stats['total']}</b>\n\n"
+        f"🌐 Через сайт: <b>{stats['from_site']}</b>\n"
+        f"✈️ Через Telegram: <b>{stats['from_bot']}</b>\n\n"
+        f"⭐ Самая популярная услуга:\n<i>{html.escape(stats['top_service'])}</i>"
+    )
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb.admin_panel_keyboard())
+
+
+@dp.callback_query(F.data == "adm:excel")
+async def adm_excel(callback: CallbackQuery):
+    await callback.answer("Готовлю файл...")
+    if not sheets.LOCAL_FILE_PATH.exists():
+        await asyncio.to_thread(sheets.sync_from_yandex)
+    if sheets.LOCAL_FILE_PATH.exists():
+        await callback.message.answer_document(
+            FSInputFile(sheets.LOCAL_FILE_PATH),
+            caption="📊 Актуальная таблица записей салона"
+        )
+    else:
+        await callback.message.answer("Таблица пока пуста — записей ещё не было.")
 
 
 # ===================== СТАРТ И МЕНЮ =====================
@@ -277,7 +358,12 @@ async def process_name(message: Message, state: FSMContext):
         await message.answer("⚠️ Пожалуйста, введите корректное имя (минимум 2 символа).")
         return
 
-    data = await save_user_data(message.from_user.id, state, client_name=name)
+    data = await save_user_data(
+        message.from_user.id,
+        state,
+        tg_identifier=get_tg_identifier(message.from_user),
+        client_name=name,
+    )
 
     if not data.get("client_phone"):
         await state.set_state(BookingState.entering_phone)
@@ -309,7 +395,12 @@ async def process_phone(message: Message, state: FSMContext):
         digits = "7" + digits[1:]
     formatted_phone = f"+{digits}"
 
-    await save_user_data(message.from_user.id, state, client_phone=formatted_phone)
+    await save_user_data(
+        message.from_user.id,
+        state,
+        tg_identifier=get_tg_identifier(message.from_user),
+        client_phone=formatted_phone,
+    )
     await state.set_state(None)
 
     await message.answer("Номер сохранён!", reply_markup=ReplyKeyboardRemove())
@@ -385,6 +476,7 @@ async def menu_my_bookings(callback: CallbackQuery, state: FSMContext):
 
     now = datetime.now()
     upcoming_lines = []
+    upcoming_slots = []
     past_lines = []
 
     for rec in records:
@@ -398,10 +490,12 @@ async def menu_my_bookings(callback: CallbackQuery, state: FSMContext):
             dt = datetime.strptime(f"{date_str} {time_str}", "%Y-%m-%d %H:%M")
             if dt >= now:
                 upcoming_lines.append(line)
+                upcoming_slots.append((date_str, time_str))
             else:
                 past_lines.append(line)
         except Exception:
             upcoming_lines.append(line)
+            upcoming_slots.append((date_str, time_str))
 
     parts = ["📋 <b>Ваши записи:</b>\n"]
     if upcoming_lines:
@@ -412,7 +506,61 @@ async def menu_my_bookings(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text(
         "\n".join(parts),
         parse_mode="HTML",
+        reply_markup=kb.my_bookings_keyboard(upcoming_slots),
+    )
+
+
+@dp.callback_query(F.data.startswith("cancel_slot:"))
+async def handle_cancel_slot(callback: CallbackQuery):
+    """Клиент сам отменяет свой предстоящий визит, слот сразу освобождается."""
+    payload = callback.data.split(":", 1)[1]
+    date_str, time_str = payload.split("|", 1)
+    tg_id = get_tg_identifier(callback.from_user)
+
+    await callback.answer("Отменяю запись...")
+    removed, removed_service = await asyncio.to_thread(sheets.cancel_booking, tg_id, date_str, time_str)
+
+    if not removed:
+        await callback.message.edit_text(
+            "⚠️ Эта запись уже была отменена или не найдена.",
+            reply_markup=kb.main_menu_keyboard(),
+        )
+        return
+
+    pretty_date = format_date_ru(date_str)
+    await callback.message.edit_text(
+        f"❌ <b>Запись отменена</b>\n\n"
+        f"• Услуга: {html.escape(removed_service)}\n"
+        f"• Дата: {pretty_date} в {time_str}\n\n"
+        "Время снова свободно. Будем рады видеть вас в другой день!",
+        parse_mode="HTML",
         reply_markup=kb.my_bookings_keyboard(),
+    )
+
+    if CURRENT_ADMIN_CHAT_ID:
+        try:
+            await bot_instance.send_message(
+                chat_id=CURRENT_ADMIN_CHAT_ID,
+                text=(
+                    "⚠️ <b>ОТМЕНА ЗАПИСИ КЛИЕНТОМ</b>\n\n"
+                    f"👤 Клиент: {html.escape(callback.from_user.full_name or '')} ({html.escape(tg_id)})\n"
+                    f"💆 Услуга: {html.escape(removed_service)}\n"
+                    f"📅 Дата: {pretty_date} в {time_str}\n\n"
+                    "Окно автоматически освобождено на сайте и в боте."
+                ),
+                parse_mode="HTML",
+            )
+        except Exception as e:
+            logging.warning(f"Не удалось уведомить админа об отмене: {e}")
+
+
+@dp.callback_query(F.data.startswith("rem_ok:"))
+async def handle_reminder_confirm(callback: CallbackQuery):
+    """Клиент подтвердил, что придёт на сеанс по напоминанию."""
+    await callback.answer("Спасибо! Ждём вас!")
+    await callback.message.edit_text(
+        f"{callback.message.html_text}\n\n✅ <b>Визит подтверждён. Ждём вас в студии!</b>",
+        parse_mode="HTML",
     )
 
 
@@ -841,6 +989,80 @@ async def yandex_retry_worker():
                 logging.info("Отложенная выгрузка на Яндекс Диск успешно выполнена!")
 
 
+REMINDERS_FILE = Path("reminders_sent.json")
+
+
+def _load_sent_reminders() -> set[str]:
+    if REMINDERS_FILE.exists():
+        try:
+            return set(json.loads(REMINDERS_FILE.read_text(encoding="utf-8")))
+        except Exception:
+            return set()
+    return set()
+
+
+def _save_sent_reminders(keys: set[str]) -> None:
+    try:
+        REMINDERS_FILE.write_text(json.dumps(sorted(keys)[-500:]), encoding="utf-8")
+    except Exception:
+        pass
+
+
+async def reminder_worker():
+    """Анти-неявка: за 1.5–2.5 часа до визита напоминает клиенту в Telegram."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            now = datetime.now()
+            rows = await asyncio.to_thread(sheets.get_all_bookings_snapshot)
+            sent = _load_sent_reminders()
+            changed = False
+
+            for r in rows:
+                if len(r) < 6:
+                    continue
+                service = str(r[1]).strip()
+                date_str = str(r[2]).strip()
+                time_str = str(r[3]).strip()
+                tg_id = str(r[5]).strip()
+
+                try:
+                    visit_dt = datetime.strptime(f"{date_str} {time_str}", "%Y-%m-%d %H:%M")
+                except Exception:
+                    continue
+
+                minutes_left = (visit_dt - now).total_seconds() / 60.0
+                # Напоминаем, если до визита осталось от 15 до 130 минут
+                if 15 <= minutes_left <= 130:
+                    key = f"{date_str}|{time_str}|{tg_id}"
+                    if key in sent:
+                        continue
+                    chat_id = find_chat_id_by_tg_identifier(tg_id)
+                    if chat_id and bot_instance:
+                        try:
+                            await bot_instance.send_message(
+                                chat_id=chat_id,
+                                text=(
+                                    "⏰ <b>Напоминание о записи</b>\n\n"
+                                    f"Ждём вас сегодня в <b>{time_str}</b> на сеанс:\n"
+                                    f"💆 <i>{html.escape(service)}</i>\n\n"
+                                    "📍 Адрес: Невский проспект, 100\n\n"
+                                    "Подтвердите, пожалуйста, ваш визит:"
+                                ),
+                                parse_mode="HTML",
+                                reply_markup=kb.reminder_keyboard(date_str, time_str),
+                            )
+                            sent.add(key)
+                            changed = True
+                        except Exception as e:
+                            logging.warning(f"Не удалось отправить напоминание {tg_id}: {e}")
+
+            if changed:
+                _save_sent_reminders(sent)
+        except Exception as exc:
+            logging.warning(f"Ошибка в reminder_worker: {exc}")
+
+
 # ===================== ТОЧКА ВХОДА =====================
 
 async def main():
@@ -858,6 +1080,9 @@ async def main():
 
     # 2. Запускаем фоновую автодоотправку на Яндекс Диск (если файл был заблокирован)
     asyncio.create_task(yandex_retry_worker())
+
+    # 3. Запускаем модуль напоминаний «Анти-неявка»
+    asyncio.create_task(reminder_worker())
 
     logging.info("Бот запущен и готов к работе...")
     await dp.start_polling(bot_instance)

@@ -1,9 +1,23 @@
 import calendar
 from datetime import date
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import (
+    InlineKeyboardMarkup,
+    InlineKeyboardButton,
+    ReplyKeyboardMarkup,
+    KeyboardButton,
+)
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from config import MONTHS_RU, SERVICES
+
+
+def phone_request_keyboard() -> ReplyKeyboardMarkup:
+    """Клавиатура с одной кнопкой для быстрой отправки номера телефона."""
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text="📱 Поделиться номером", request_contact=True)]],
+        resize_keyboard=True,
+        one_time_keyboard=True,
+    )
 
 
 # ------------------------------------------------------------------ #

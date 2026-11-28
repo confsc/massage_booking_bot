@@ -3,275 +3,252 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Салон массажа «Релакс» | Премиальный отдых и восстановление</title>
-  <meta name="description" content="Профессиональный массаж для снятия стресса и восстановления сил. Онлайн-запись со скидкой 20% на первый сеанс.">
+  <title>РЕЛАКС — Студия массажа и телесных практик</title>
+  <meta name="description" content="Камерная студия массажа в центре города. Индивидуальные программы восстановления, натуральные масла и спокойная онлайн-запись.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,700;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-  <!-- НАВИГАЦИЯ -->
-  <header class="navbar">
-    <div class="container nav-container">
-      <div class="logo">
-        <span class="logo-icon">🌿</span>
-        <div class="logo-text">
-          <span class="logo-title">РЕЛАКС</span>
-          <span class="logo-sub">Massage & Spa Studio</span>
-        </div>
-      </div>
-      <nav class="nav-links">
-        <a href="#services">Услуги</a>
-        <a href="#benefits">Преимущества</a>
-        <a href="#booking">Онлайн-запись</a>
+  <!-- ШАПКА -->
+  <header class="header">
+    <div class="container header-inner">
+      <a href="#" class="brand">
+        <span class="brand-name">Релакс</span>
+        <span class="brand-sub">Студия массажа</span>
+      </a>
+
+      <nav class="nav">
+        <a href="#programs">Программы и цены</a>
+        <a href="#studio">О студии</a>
+        <a href="#booking">Запись и контакты</a>
       </nav>
-      <div class="nav-actions">
-        <a href="#booking" class="btn btn-primary">Записаться со скидкой 20%</a>
-      </div>
+
+      <a href="#booking" class="btn btn-primary header-cta">Записаться на сеанс</a>
     </div>
   </header>
 
-  <!-- ГЛАВНЫЙ ЭКРАН (HERO) -->
+  <!-- ПЕРВЫЙ ЭКРАН -->
   <section class="hero">
     <div class="container hero-grid">
       <div class="hero-content">
-        <div class="badge">✨ Скидка 20% на первое посещение</div>
-        <h1 class="hero-title">Искусство глубокого расслабления и здоровья</h1>
-        <p class="hero-desc">
-          Снимите стресс, избавьтесь от зажимов в спине и восстановите энергию в атмосфере тишины, аромамасел и заботы опытных мастеров.
+        <span class="eyebrow">Санкт-Петербург · Невский пр., 100</span>
+        <h1 class="hero-title">Пространство <em>спокойного</em> восстановления тела</h1>
+        <p class="hero-lead">
+          Камерная студия массажа, где ничего не отвлекает от отдыха. Тёплый свет, натуральный лён, дипломированные мастера и программы, подобранные под ваше состояние.
         </p>
-        <div class="hero-buttons">
-          <a href="#booking" class="btn btn-primary btn-lg">Записаться онлайн</a>
-          <a href="https://t.me/relax_massage_spb_bot" id="tgBotLink" target="_blank" class="btn btn-outline btn-lg">
-            <span class="btn-icon">✈️</span> Записаться через Telegram-бота
+
+        <div class="hero-actions">
+          <a href="#booking" class="btn btn-primary">Выбрать время</a>
+          <a href="https://t.me/relax_massage_spb_bot" id="tgBotLink" target="_blank" class="btn btn-secondary">
+            Запись через Telegram-бот
           </a>
         </div>
-        <div class="hero-stats">
-          <div class="stat-item">
-            <span class="stat-num">4.9 ★</span>
-            <span class="stat-label">Рейтинг на картах</span>
+
+        <div class="hero-meta">
+          <div>
+            <span class="meta-label">Режим работы</span>
+            <span class="meta-value">Ежедневно, 10:00 — 20:00</span>
           </div>
-          <div class="stat-divider"></div>
-          <div class="stat-item">
-            <span class="stat-num">1 200+</span>
-            <span class="stat-label">Довольных клиентов</span>
-          </div>
-          <div class="stat-divider"></div>
-          <div class="stat-item">
-            <span class="stat-num">8 лет</span>
-            <span class="stat-label">Опыт мастеров</span>
+          <div>
+            <span class="meta-label">Первый визит</span>
+            <span class="meta-value">Скидка 20% на любую программу</span>
           </div>
         </div>
       </div>
 
-      <div class="hero-visual">
-        <div class="card-glass hero-card">
-          <div class="card-header-badge">🔥 Горячее предложение дня</div>
-          <div class="service-preview">
-            <h3>Комплекс «Антистресс»</h3>
-            <p>Массаж спины, шейно-воротниковой зоны + ароматерапия</p>
-            <div class="price-box">
-              <span class="price-old">3 500 ₽</span>
-              <span class="price-current">2 800 ₽</span>
-              <span class="price-duration">/ 60 минут</span>
-            </div>
-            <a href="#booking" class="btn btn-accent btn-block">Забронировать по акции</a>
-          </div>
-        </div>
+      <div class="hero-media">
+        <img src="images/hero-interior.jpg" alt="Интерьер кабинета студии массажа Релакс" class="hero-photo">
       </div>
     </div>
   </section>
 
-  <!-- УСЛУГИ -->
-  <section id="services" class="section services-section">
+  <!-- ПРОГРАММЫ И ПРАЙС-ЛИСТ -->
+  <section id="programs" class="section">
     <div class="container">
-      <div class="section-header">
-        <span class="section-tag">Наши программы</span>
-        <h2 class="section-title">Популярные виды массажа</h2>
-        <p class="section-subtitle">Каждый сеанс подбирается индивидуально под особенности вашего тела</p>
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">Меню процедур</span>
+          <h2 class="section-title">Программы и стоимость</h2>
+        </div>
+        <p class="section-note">
+          В стоимость каждого сеанса уже включена короткая консультация с мастером, выбор натурального масла и травяной чай после процедуры. Нажмите на нужную программу для записи.
+        </p>
       </div>
 
-      <div class="services-grid">
-        <div class="service-card" onclick="selectService('Классический массаж (60 мин)')">
-          <div class="service-icon">💆‍♂️</div>
-          <h3>Классический общий массаж</h3>
-          <p>Комплексная проработка всех групп мышц, улучшение кровообращения и снятие общей усталости.</p>
-          <div class="service-footer">
-            <span class="service-price">2 900 ₽ / 60 мин</span>
-            <span class="service-select-btn">Выбрать →</span>
+      <div class="price-list">
+        <div class="price-row" onclick="selectService('Классический массаж (60 мин)')">
+          <div>
+            <div class="service-name">Классический общий массаж</div>
+            <span class="service-duration">60 минут · всё тело</span>
           </div>
-        </div>
-
-        <div class="service-card featured" onclick="selectService('Расслабляющий массаж (60 мин)')">
-          <div class="featured-badge">ХИТ</div>
-          <div class="service-icon">🕯️</div>
-          <h3>Расслабляющий релакс-массаж</h3>
-          <p>Мягкие плавные техники с натуральными эфирными маслами для глубокой перезагрузки нервной системы.</p>
-          <div class="service-footer">
-            <span class="service-price">3 200 ₽ / 60 мин</span>
-            <span class="service-select-btn">Выбрать →</span>
-          </div>
-        </div>
-
-        <div class="service-card" onclick="selectService('Спортивный массаж (60 мин)')">
-          <div class="service-icon">⚡</div>
-          <h3>Спортивный глубокотканный</h3>
-          <p>Интенсивное разминание забитых мышц и триггерных точек. Идеально после тренировок и физических нагрузок.</p>
-          <div class="service-footer">
-            <span class="service-price">3 500 ₽ / 60 мин</span>
-            <span class="service-select-btn">Выбрать →</span>
-          </div>
-        </div>
-
-        <div class="service-card" onclick="selectService('Массаж спины и шеи (60 мин)')">
-          <div class="service-icon">🌿</div>
-          <h3>Массаж спины и шейного отдела</h3>
-          <p>Устранение головных болей, спазмов в шее и ощущения «тяжести» в плечах после сидячей работы.</p>
-          <div class="service-footer">
-            <span class="service-price">2 500 ₽ / 60 мин</span>
-            <span class="service-select-btn">Выбрать →</span>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ПРЕИМУЩЕСТВА -->
-  <section id="benefits" class="section benefits-section">
-    <div class="container">
-      <div class="section-header">
-        <span class="section-tag">Почему выбирают нас</span>
-        <h2 class="section-title">Сервис, продуманный до мелочей</h2>
-      </div>
-
-      <div class="benefits-grid">
-        <div class="benefit-item">
-          <div class="benefit-num">01</div>
-          <h4>Дипломированные мастера</h4>
-          <p>Только специалисты с медицинским образованием и подтвержденной квалификацией от 5 лет.</p>
-        </div>
-        <div class="benefit-item">
-          <div class="benefit-num">02</div>
-          <h4>Натуральные премиум-масла</h4>
-          <p>Используем только гипоаллергенную французскую и швейцарскую органическую косметику.</p>
-        </div>
-        <div class="benefit-item">
-          <div class="benefit-num">03</div>
-          <h4>Удобная локация и парковка</h4>
-          <p>Центр города, 3 минуты от метро и собственная охраняемая бесплатная парковка для гостей.</p>
-        </div>
-        <div class="benefit-item">
-          <div class="benefit-num">04</div>
-          <h4>Мгновенная онлайн-запись</h4>
-          <p>Запись за 30 секунд без звонков и ожидания в любое время суток.</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ФОРМА ОНЛАЙН-ЗАПИСИ (ГЛАВНЫЙ ЭКРАН ЗАХВАТА) -->
-  <section id="booking" class="section booking-section">
-    <div class="container">
-      <div class="booking-card">
-        <div class="booking-left">
-          <span class="section-tag">Запись на прием</span>
-          <h2 class="booking-title">Забронируйте сеанс со скидкой 20%</h2>
-          <p class="booking-desc">
-            Оставьте заявку — наш администратор подтвердит запись в течение 2 минут и закрепит за вами скидку на первое посещение.
+          <p class="service-desc">
+            Сбалансированная проработка основных групп мышц для снятия накопившейся усталости, улучшения тонуса и качества сна.
           </p>
+          <div class="service-cost">2 900 ₽</div>
+          <span class="service-pick">Выбрать</span>
+        </div>
 
-          <div class="booking-perks">
-            <div class="perk-item">
-              <span class="perk-icon">✓</span>
-              <span>Бесплатная отмена или перенос сеанса</span>
-            </div>
-            <div class="perk-item">
-              <span class="perk-icon">✓</span>
-              <span>Чайная церемония после массажа в подарок</span>
-            </div>
-            <div class="perk-item">
-              <span class="perk-icon">✓</span>
-              <span>Бронирование подтверждается автоматически</span>
-            </div>
+        <div class="price-row" onclick="selectService('Расслабляющий массаж (60 мин)')">
+          <div>
+            <div class="service-name">Расслабляющий уход с маслами</div>
+            <span class="service-duration">60 минут · мягкая техника</span>
           </div>
+          <p class="service-desc">
+            Медленные глубокие движения с тёплым миндальным маслом и эфирами лаванды. Помогает замедлиться и снять эмоциональное напряжение.
+          </p>
+          <div class="service-cost">3 200 ₽</div>
+          <span class="service-pick">Выбрать</span>
+        </div>
 
-          <div class="alt-booking">
-            <p>Удобнее записаться через Telegram?</p>
-            <a href="https://t.me/relax_massage_spb_bot" target="_blank" class="btn btn-tg-direct">
-              ✈️ Открыть интерактивного бота в Telegram
+        <div class="price-row" onclick="selectService('Спортивный массаж (60 мин)')">
+          <div>
+            <div class="service-name">Спортивный глубокотканный</div>
+            <span class="service-duration">60 минут · интенсивная работа</span>
+          </div>
+          <p class="service-desc">
+            Прицельная работа с триггерными точками и забитыми мышцами. Подходит после интенсивных тренировок и высоких физических нагрузок.
+          </p>
+          <div class="service-cost">3 500 ₽</div>
+          <span class="service-pick">Выбрать</span>
+        </div>
+
+        <div class="price-row" onclick="selectService('Массаж спины и шеи (60 мин)')">
+          <div>
+            <div class="service-name">Спина и шейно-воротниковая зона</div>
+            <span class="service-duration">60 минут · локальная проработка</span>
+          </div>
+          <p class="service-desc">
+            Снятие спазмов в плечах и пояснице при сидячей работе за компьютером. Восстанавливает лёгкость движений в шее.
+          </p>
+          <div class="service-cost">2 500 ₽</div>
+          <span class="service-pick">Выбрать</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- О СТУДИИ И МАСТЕРАХ -->
+  <section id="studio" class="section section-alt">
+    <div class="container studio-grid">
+      <div class="studio-images">
+        <img src="images/spa-details.jpg" alt="Органические масла и тёплые камни" class="studio-img-1">
+        <img src="images/massage-session.jpg" alt="Сеанс массажа в студии" class="studio-img-2">
+      </div>
+
+      <div class="studio-text">
+        <span class="eyebrow">О подходе</span>
+        <h2 class="section-title" style="margin-bottom: 24px;">Без спешки и конвейера</h2>
+        <p>
+          Мы закладываем между записями обязательный 20-минутный перерыв — вы никогда не столкнётесь в коридоре со следующим гостем и сможете спокойно выпить чай после сеанса.
+        </p>
+        <p>
+          В кабинетах поддерживается комфортная температура и естественная влажность, а для работы мы используем только холоднопрессованные базовые масла без синтетических отдушек.
+        </p>
+
+        <div class="masters-list">
+          <div class="master-item">
+            <span class="master-name">Анна Соколова</span>
+            <span class="master-role">Ведущий специалист · медицинское образование, стаж 9 лет</span>
+          </div>
+          <div class="master-item">
+            <span class="master-name">Дмитрий Волков</span>
+            <span class="master-role">Спортивный и глубокотканный массаж · стаж 7 лет</span>
+          </div>
+          <div class="master-item">
+            <span class="master-name">Елена Морозова</span>
+            <span class="master-role">Релакс-программы и ароматерапия · стаж 6 лет</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ОНЛАЙН-ЗАПИСЬ И КОНТАКТЫ -->
+  <section id="booking" class="section">
+    <div class="container booking-grid">
+      <div class="booking-info">
+        <span class="eyebrow">Запись на сеанс</span>
+        <h2>Выберите удобный способ</h2>
+        <p>
+          Оставьте заявку в форме справа — администратор получит уведомление и подтвердит свободное окно. Если хотите сами выбрать точный час из свободных слотов, воспользуйтесь нашим Telegram-ботом.
+        </p>
+
+        <div class="contacts-block">
+          <div class="contact-row">
+            <span>Адрес</span>
+            <strong>Санкт-Петербург, Невский проспект, 100 (тихий двор, вход со стороны арки)</strong>
+          </div>
+          <div class="contact-row">
+            <span>Часы работы</span>
+            <strong>Ежедневно с 10:00 до 20:00</strong>
+          </div>
+          <div class="contact-row">
+            <span>Онлайн-расписание в мессенджере</span>
+            <a href="https://t.me/relax_massage_spb_bot" target="_blank" class="bot-inline-link">
+              Открыть запись в Telegram-боте
             </a>
           </div>
         </div>
+      </div>
 
-        <div class="booking-right">
-          <form id="leadForm" class="form-box">
-            <h3 class="form-title">Онлайн-запись</h3>
+      <div class="booking-form-card">
+        <h3 class="form-heading">Заявка на посещение</h3>
+        <form id="leadForm">
+          <div class="form-field">
+            <label for="clientName">Имя и фамилия</label>
+            <input type="text" id="clientName" placeholder="Например, Мария Петрова" required>
+          </div>
 
-            <div class="form-group">
-              <label for="clientName">Ваше имя и фамилия *</label>
-              <input type="text" id="clientName" placeholder="Например: Иван Иванов" required>
-            </div>
+          <div class="form-field">
+            <label for="clientPhone">Телефон</label>
+            <input type="tel" id="clientPhone" placeholder="+7 (999) 000-00-00" required>
+          </div>
 
-            <div class="form-group">
-              <label for="clientPhone">Номер телефона *</label>
-              <input type="tel" id="clientPhone" placeholder="+7 (999) 000-00-00" required>
-            </div>
+          <div class="form-field">
+            <label for="serviceSelect">Программа</label>
+            <select id="serviceSelect" required>
+              <option value="Классический массаж (60 мин)">Классический общий массаж — 2 900 ₽</option>
+              <option value="Расслабляющий массаж (60 мин)" selected>Расслабляющий уход с маслами — 3 200 ₽</option>
+              <option value="Спортивный массаж (60 мин)">Спортивный глубокотканный — 3 500 ₽</option>
+              <option value="Массаж спины и шеи (60 мин)">Спина и шейно-воротниковая зона — 2 500 ₽</option>
+            </select>
+          </div>
 
-            <div class="form-group">
-              <label for="serviceSelect">Выберите услугу *</label>
-              <select id="serviceSelect" required>
-                <option value="Классический массаж (60 мин)">Классический общий массаж — 2 900 ₽</option>
-                <option value="Расслабляющий массаж (60 мин)" selected>Расслабляющий релакс-массаж — 3 200 ₽</option>
-                <option value="Спортивный массаж (60 мин)">Спортивный массаж — 3 500 ₽</option>
-                <option value="Массаж спины и шеи (60 мин)">Массаж спины и шеи — 2 500 ₽</option>
-              </select>
-            </div>
+          <div class="form-field">
+            <label for="preferredTime">Удобный день и время</label>
+            <input type="text" id="preferredTime" placeholder="Например, суббота после 15:00">
+          </div>
 
-            <div class="form-group">
-              <label for="preferredTime">Желаемая дата и время</label>
-              <input type="text" id="preferredTime" placeholder="Например: Завтра в 15:00 или Сб в 17:00">
-            </div>
+          <button type="submit" id="submitBtn" class="btn btn-primary btn-block">
+            <span id="btnText">Отправить заявку</span>
+            <span id="btnSpinner" style="display:none;">Отправка...</span>
+          </button>
 
-            <button type="submit" id="submitBtn" class="btn btn-primary btn-block btn-lg">
-              <span id="btnText">Записаться со скидкой 20%</span>
-              <span id="btnSpinner" class="spinner" style="display:none;"></span>
-            </button>
+          <p class="form-legal">
+            Нажимая кнопку, вы соглашаетесь на обработку персональных данных.
+          </p>
 
-            <p class="form-privacy">
-              Нажимая кнопку, вы соглашаетесь на обработку персональных данных. Конфиденциальность гарантируется.
-            </p>
+          <div id="formSuccess" class="form-status success" style="display: none;">
+            <h4>Заявка получена</h4>
+            <p>Администратор уже получил ваше сообщение и свяжется в ближайшее время для подтверждения времени.</p>
+          </div>
 
-            <div id="formSuccess" class="form-status success" style="display: none;">
-              <div class="status-icon">🎉</div>
-              <h4>Заявка успешно отправлена!</h4>
-              <p>Администратор уже получил уведомление в Telegram и свяжется с вами для подтверждения в течение 2 минут.</p>
-            </div>
-
-            <div id="formError" class="form-status error" style="display: none;">
-              ⚠️ Произошла ошибка при отправке. Пожалуйста, попробуйте еще раз или напишите нам напрямую в Telegram.
-            </div>
-          </form>
-        </div>
+          <div id="formError" class="form-status error" style="display: none;">
+            Не удалось отправить заявку. Попробуйте ещё раз или запишитесь через Telegram-бота.
+          </div>
+        </form>
       </div>
     </div>
   </section>
 
-  <!-- ФУТЕР -->
+  <!-- ПОДВАЛ -->
   <footer class="footer">
-    <div class="container footer-content">
-      <div class="footer-brand">
-        <span class="logo-title">РЕЛАКС</span>
-        <p>Премиальный массаж и восстановление сил</p>
-      </div>
-      <div class="footer-contacts">
-        <p>📍 г. Санкт-Петербург, Невский проспект, 100</p>
-        <p>🕒 Ежедневно с 10:00 до 20:00</p>
-      </div>
-      <div class="footer-copy">
-        © 2026 Студия массажа «Релакс». Все права защищены.
-      </div>
+    <div class="container footer-inner">
+      <span>Студия массажа «Релакс»</span>
+      <span>Санкт-Петербург · Невский пр., 100 · 10:00–20:00</span>
     </div>
   </footer>
 

@@ -1,10 +1,10 @@
 from datetime import datetime
 from pathlib import Path
 import logging
+import threading
+import time
 import openpyxl
-from openpyxl.styles import (
-    Font, PatternFill, Alignment, Border, Side, GradientFill
-)
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 import requests
 
@@ -21,10 +21,16 @@ HEADERS = [
 
 LOCAL_FILE_PATH = Path(EXCEL_FILE_NAME)
 
+_lock = threading.Lock()
+_pending_upload = False
+
 # --------------- СТИЛИ ---------------
 
+def _thin_border():
+    side = Side(style="thin", color="C9D6E3")
+    return Border(left=side, right=side, top=side, bottom=side)
+
 def _header_style():
-    """Стиль для строки заголовков."""
     return {
         "font": Font(name="Calibri", size=11, bold=True, color="FFFFFF"),
         "fill": PatternFill(start_color="2E4057", end_color="2E4057", fill_type="solid"),
@@ -33,7 +39,6 @@ def _header_style():
     }
 
 def _date_group_style(color_hex: str):
-    """Стиль для строки-разделителя дня (например, «── 29 ноября 2026 ──»)."""
     return {
         "font": Font(name="Calibri", size=10, bold=True, color="FFFFFF"),
         "fill": PatternFill(start_color=color_hex, end_color=color_hex, fill_type="solid"),
@@ -57,11 +62,6 @@ def _row_style_odd():
         "border": _thin_border(),
     }
 
-def _thin_border():
-    side = Side(style="thin", color="C9D6E3")
-    return Border(left=side, right=side, top=side, bottom=side)
-
-# Цвета для дней недели / групп дат
 _GROUP_COLORS = [
     "048A81", "1A936F", "2176AE", "5E60CE",
     "C77DFF", "E05C5C", "F4A261", "2A9D8F",
@@ -78,13 +78,12 @@ WEEKDAYS_RU = ["Понедельник", "Вторник", "Среда",
 
 
 def _format_date_label(date_str: str) -> str:
-    """'2026-11-29' → 'Суббота, 29 ноября 2026'"""
     dt = datetime.strptime(date_str, "%Y-%m-%d")
     weekday = WEEKDAYS_RU[dt.weekday()]
     return f"  {weekday}, {dt.day} {MONTHS_RU_GEN[dt.month]} {dt.year}"
 
 
-COL_WIDTHS = [22, 32, 15, 10, 25, 22]
+COL_WIDTHS = [22, 32, 15, 10, 28, 22]
 
 
 def _apply_style(cell, style: dict):
@@ -94,52 +93,36 @@ def _apply_style(cell, style: dict):
 
 # --------------- ЧТЕНИЕ / ЗАПИСЬ ДАННЫХ ---------------
 
-def _read_all_bookings() -> list[tuple]:
-    """
-    Читает все записи из Excel.
-    Возвращает список кортежей (created_at, service, date_str, time_str, name, tg).
-    """
-    if not LOCAL_FILE_PATH.exists():
+def _read_all_bookings(file_path: Path = LOCAL_FILE_PATH) -> list[tuple]:
+    if not file_path.exists():
         return []
 
-    wb = openpyxl.load_workbook(LOCAL_FILE_PATH, data_only=True)
+    wb = openpyxl.load_workbook(file_path, data_only=True)
     ws = wb.active
     rows = []
     for row in ws.iter_rows(min_row=2, values_only=True):
-        # Пропускаем строки-разделители (они содержат только одно значение в первой колонке)
         if row and row[0] and len([v for v in row if v]) >= 4:
-            # Убеждаемся, что это запись, а не разделитель (разделитель — строка с merged cells)
-            # Признак реальной записи: date_str (col 3) содержит "-"
-            date_val = str(row[2]) if row[2] else ""
+            date_val = str(row[2]).strip() if row[2] else ""
             if "-" in date_val and len(date_val) == 10:
                 rows.append(tuple(row))
     return rows
 
 
 def _rebuild_sheet(all_bookings: list[tuple]) -> None:
-    """
-    Пересоздает лист Excel с нуля: группирует по датам, сортирует по дате+времени,
-    разделяет дни цветными заголовками.
-    """
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Записи клиентов"
-    ws.freeze_panes = "A2"  # Закрепляем шапку
+    ws.freeze_panes = "A2"
 
-    # Устанавливаем ширину колонок
     for idx, width in enumerate(COL_WIDTHS, start=1):
         ws.column_dimensions[get_column_letter(idx)].width = width
 
-    # Высота строки заголовка
     ws.row_dimensions[1].height = 30
-
-    # --- Заголовок ---
     ws.append(HEADERS)
     header_style = _header_style()
     for col_idx in range(1, len(HEADERS) + 1):
         _apply_style(ws.cell(row=1, column=col_idx), header_style)
 
-    # --- Сортировка: по дате записи, затем по времени ---
     def sort_key(r):
         try:
             date_str = str(r[2]).strip()
@@ -150,7 +133,6 @@ def _rebuild_sheet(all_bookings: list[tuple]) -> None:
 
     sorted_bookings = sorted(all_bookings, key=sort_key)
 
-    # --- Группируем по дате ---
     groups: dict[str, list[tuple]] = {}
     for record in sorted_bookings:
         date_key = str(record[2]).strip() if record[2] else "Нет даты"
@@ -165,12 +147,10 @@ def _rebuild_sheet(all_bookings: list[tuple]) -> None:
         color = _GROUP_COLORS[color_idx % len(_GROUP_COLORS)]
         color_idx += 1
 
-        # --- Строка-разделитель дня ---
         ws.append([""] * len(HEADERS))
         ws.row_dimensions[row_counter].height = 22
         date_label = _format_date_label(date_key) if "-" in date_key else date_key
 
-        # Объединяем первые 2 ячейки для метки дня, остальные тоже красим
         ws.merge_cells(
             start_row=row_counter, start_column=1,
             end_row=row_counter, end_column=2
@@ -182,29 +162,24 @@ def _rebuild_sheet(all_bookings: list[tuple]) -> None:
 
         row_counter += 1
 
-        # --- Записи этого дня ---
         for record in records:
             ws.row_dimensions[row_counter].height = 20
-            # Выводим: время | услуга | дата | время | имя | tg
             display = [
-                str(record[0]) if record[0] else "",  # Дата создания
-                str(record[1]) if record[1] else "",  # Услуга
-                str(record[2]) if record[2] else "",  # Дата записи
-                str(record[3]) if record[3] else "",  # Время
-                str(record[4]) if record[4] else "",  # Имя
-                str(record[5]) if record[5] else "",  # Telegram
+                str(record[0]) if record[0] else "",
+                str(record[1]) if record[1] else "",
+                str(record[2]) if record[2] else "",
+                str(record[3]) if record[3] else "",
+                str(record[4]) if record[4] else "",
+                str(record[5]) if record[5] else "",
             ]
             ws.append(display)
 
             style = _row_style_even() if is_even_row else _row_style_odd()
-            # Выравнивание: услуга и имя — влево, остальные — по центру
             for col_idx in range(1, len(HEADERS) + 1):
                 cell = ws.cell(row=row_counter, column=col_idx)
                 _apply_style(cell, style)
-                if col_idx in (2, 5):  # Услуга, Имя
-                    cell.alignment = Alignment(
-                        horizontal="left", vertical="center"
-                    )
+                if col_idx in (2, 5):
+                    cell.alignment = Alignment(horizontal="left", vertical="center")
 
             is_even_row = not is_even_row
             row_counter += 1
@@ -222,12 +197,23 @@ def _yandex_headers() -> dict:
     }
 
 
-def sync_from_yandex() -> None:
-    """Скачивает актуальную версию файла с Яндекс Диска."""
+def _sync_from_yandex_unlocked() -> None:
+    """
+    Скачивает файл с Яндекс Диска, ТОЛЬКО если нет неотправленных локальных изменений
+    и на Диске больше или столько же записей. Иначе — сохраняет локальные данные.
+    """
+    global _pending_upload
     if not YANDEX_DISK_TOKEN:
         return
 
+    # Если у нас есть локальные записи, ожидающие выгрузки, не затираем их старым файлом с Диска!
+    if _pending_upload and LOCAL_FILE_PATH.exists():
+        _upload_to_yandex_unlocked()
+        if _pending_upload:
+            return
+
     disk_path = f"/{EXCEL_FILE_NAME}"
+    temp_path = Path(f"tmp_{EXCEL_FILE_NAME}")
     try:
         resp = requests.get(
             "https://cloud-api.yandex.net/v1/disk/resources/download",
@@ -239,48 +225,93 @@ def sync_from_yandex() -> None:
             download_url = resp.json().get("href")
             file_resp = requests.get(download_url, timeout=15)
             if file_resp.status_code == 200:
-                with open(LOCAL_FILE_PATH, "wb") as f:
-                    f.write(file_resp.content)
+                temp_path.write_bytes(file_resp.content)
+                remote_rows = _read_all_bookings(temp_path)
+                local_rows = _read_all_bookings(LOCAL_FILE_PATH)
+
+                if len(local_rows) > len(remote_rows):
+                    # Локально записей больше — не перезаписываем, пробуем дослать на Диск
+                    _pending_upload = True
+                    temp_path.unlink(missing_ok=True)
+                    _upload_to_yandex_unlocked()
+                    return
+
+                temp_path.replace(LOCAL_FILE_PATH)
                 logging.info("Файл синхронизирован с Яндекс Диска")
-                return
     except Exception as exc:
         logging.warning(f"Не удалось скачать с Яндекс Диска: {exc}")
+    finally:
+        if temp_path.exists():
+            temp_path.unlink(missing_ok=True)
 
 
-def upload_to_yandex() -> None:
-    """Отправляет обновленный файл на Яндекс Диск."""
+def _upload_to_yandex_unlocked() -> bool:
+    """Отправляет файл на Яндекс Диск. Возвращает True при успехе."""
+    global _pending_upload
     if not YANDEX_DISK_TOKEN or not LOCAL_FILE_PATH.exists():
-        return
+        return False
 
     disk_path = f"/{EXCEL_FILE_NAME}"
-    try:
-        resp = requests.get(
-            "https://cloud-api.yandex.net/v1/disk/resources/upload",
-            params={"path": disk_path, "overwrite": "true"},
-            headers=_yandex_headers(),
-            timeout=10,
-        )
-        if resp.status_code == 200:
-            upload_url = resp.json().get("href")
-            with open(LOCAL_FILE_PATH, "rb") as f:
-                upload_resp = requests.put(upload_url, data=f, timeout=20)
-            if upload_resp.status_code in (200, 201):
-                logging.info("Файл отправлен на Яндекс Диск")
-    except Exception as exc:
-        logging.exception(f"Ошибка при загрузке на Яндекс Диск: {exc}")
+    for attempt in range(2):
+        try:
+            resp = requests.get(
+                "https://cloud-api.yandex.net/v1/disk/resources/upload",
+                params={"path": disk_path, "overwrite": "true"},
+                headers=_yandex_headers(),
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                upload_url = resp.json().get("href")
+                with open(LOCAL_FILE_PATH, "rb") as f:
+                    upload_resp = requests.put(upload_url, data=f, timeout=20)
+                if upload_resp.status_code in (200, 201, 202):
+                    _pending_upload = False
+                    logging.info("Файл успешно отправлен на Яндекс Диск")
+                    return True
+                else:
+                    logging.error(f"Ошибка загрузки файла на Яндекс Диск: HTTP {upload_resp.status_code} {upload_resp.text}")
+            elif resp.status_code == 423:
+                logging.warning(
+                    "Яндекс Диск заблокировал файл (423 Locked — возможно, таблица открыта в браузере). "
+                    "Запись сохранена локально и отправится автоматически, как только файл освободится."
+                )
+                if attempt == 0:
+                    time.sleep(1.5)
+                    continue
+            else:
+                logging.error(f"Ошибка получения ссылки загрузки на Яндекс Диск: HTTP {resp.status_code} {resp.text}")
+        except Exception as exc:
+            logging.exception(f"Ошибка при загрузке на Яндекс Диск: {exc}")
+        break
+
+    _pending_upload = True
+    return False
+
+
+def has_pending_upload() -> bool:
+    return _pending_upload
+
+
+def sync_from_yandex() -> None:
+    """Потокобезопасная синхронизация с Яндекс Диском."""
+    with _lock:
+        _sync_from_yandex_unlocked()
+
+
+def retry_pending_upload() -> bool:
+    """Вызывается фоновой задачей для доотправки заблокированного ранее файла."""
+    with _lock:
+        if not _pending_upload:
+            return True
+        return _upload_to_yandex_unlocked()
 
 
 # --------------- ОСНОВНЫЕ ФУНКЦИИ ---------------
 
 def get_user_bookings(tg_identifier: str) -> list[tuple]:
-    """
-    Возвращает все будущие и прошедшие записи конкретного пользователя.
-    tg_identifier — строка вида '@username' или 'id:123456'
-    Результат отсортирован по дате и времени (ближайшие вверху).
-    """
-    sync_from_yandex()
-    all_bookings = _read_all_bookings()
-    now = datetime.now()
+    with _lock:
+        _sync_from_yandex_unlocked()
+        all_bookings = _read_all_bookings()
 
     user_records = []
     for record in all_bookings:
@@ -300,9 +331,9 @@ def get_user_bookings(tg_identifier: str) -> list[tuple]:
 
 
 def get_booked_slots(date_str: str) -> list[str]:
-    """Возвращает список занятых слотов на указанную дату."""
-    sync_from_yandex()
-    all_bookings = _read_all_bookings()
+    with _lock:
+        _sync_from_yandex_unlocked()
+        all_bookings = _read_all_bookings()
 
     booked = set()
     for record in all_bookings:
@@ -321,22 +352,14 @@ def add_booking(
     time_str: str,
     client_name: str,
     tg_username: str,
-) -> None:
-    """
-    Добавляет новую запись, пересортировывает всю таблицу
-    и загружает обновленный файл на Яндекс Диск.
-    """
-    sync_from_yandex()
+) -> bool:
+    """Добавляет запись и пытается выгрузить на Яндекс Диск. Возвращает True, если выгружено сразу."""
+    with _lock:
+        _sync_from_yandex_unlocked()
+        all_bookings = _read_all_bookings()
 
-    # Читаем все существующие записи
-    all_bookings = _read_all_bookings()
+        created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        all_bookings.append((created_at, service, date_str, time_str, client_name, tg_username))
 
-    # Добавляем новую
-    created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    all_bookings.append((created_at, service, date_str, time_str, client_name, tg_username))
-
-    # Пересоздаем файл с нуля в правильном порядке
-    _rebuild_sheet(all_bookings)
-
-    # Загружаем на Яндекс Диск
-    upload_to_yandex()
+        _rebuild_sheet(all_bookings)
+        return _upload_to_yandex_unlocked()

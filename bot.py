@@ -11,6 +11,9 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
+    BotCommand,
+    BotCommandScopeChat,
+    BotCommandScopeDefault,
     CallbackQuery,
     FSInputFile,
     InlineKeyboardButton,
@@ -32,8 +35,13 @@ import yandex_sheets as sheets
 
 logging.basicConfig(level=logging.INFO)
 
-# Глобальный ID администратора (может обновляться на лету по команде /admin)
-CURRENT_ADMIN_CHAT_ID = ADMIN_CHAT_ID
+
+def _parse_admin_ids(raw: str) -> list[str]:
+    return [x.strip() for x in raw.split(",") if x.strip().lstrip("-").isdigit()]
+
+
+# Список ID администраторов (первый в списке — главный владелец)
+ADMIN_IDS: list[str] = _parse_admin_ids(ADMIN_CHAT_ID)
 
 
 class BookingState(StatesGroup):
@@ -153,10 +161,12 @@ def build_admin_lead_keyboard(phone: str, tg_username: str | None = None) -> Inl
     return InlineKeyboardMarkup(inline_keyboard=button_rows)
 
 
-def update_admin_id_in_files(chat_id: str):
-    """Обновляет ADMIN_CHAT_ID в .env и website/config.js, чтобы работало при перезапусках."""
-    global CURRENT_ADMIN_CHAT_ID
-    CURRENT_ADMIN_CHAT_ID = str(chat_id)
+def save_admin_ids_to_files(ids: list[str]):
+    """Сохраняет список ADMIN_CHAT_ID в .env и website/config.js."""
+    global ADMIN_IDS
+    ADMIN_IDS = ids
+    joined = ",".join(ids)
+    primary_id = ids[0] if ids else ""
 
     # 1. Обновляем .env
     env_path = Path(".env")
@@ -166,20 +176,65 @@ def update_admin_id_in_files(chat_id: str):
             lines = []
             for line in content.splitlines():
                 if line.startswith("ADMIN_CHAT_ID="):
-                    lines.append(f"ADMIN_CHAT_ID={chat_id}")
+                    lines.append(f"ADMIN_CHAT_ID={joined}")
                 else:
                     lines.append(line)
             env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         else:
-            env_path.write_text(content.strip() + f"\nADMIN_CHAT_ID={chat_id}\n", encoding="utf-8")
+            env_path.write_text(content.strip() + f"\nADMIN_CHAT_ID={joined}\n", encoding="utf-8")
 
     # 2. Обновляем website/config.js
     cfg_js_path = Path("website/config.js")
     if cfg_js_path.exists():
         js_content = cfg_js_path.read_text(encoding="utf-8")
         import re
-        new_js = re.sub(r'ADMIN_CHAT_ID:\s*".*?"', f'ADMIN_CHAT_ID: "{chat_id}"', js_content)
+        new_js = re.sub(r'ADMIN_CHAT_ID:\s*".*?"', f'ADMIN_CHAT_ID: "{primary_id}"', js_content)
         cfg_js_path.write_text(new_js, encoding="utf-8")
+
+
+async def sync_bot_commands():
+    """Настраивает видимость команд: клиентам — только /start, админам — персональное меню."""
+    if not bot_instance:
+        return
+
+    # Обычные клиенты видят ТОЛЬКО /start
+    client_commands = [
+        BotCommand(command="start", description="Записаться на сеанс / Мои записи"),
+    ]
+    await bot_instance.set_my_commands(client_commands, scope=BotCommandScopeDefault())
+
+    # Администраторы видят панель и выгрузку Excel
+    admin_commands = [
+        BotCommand(command="start", description="Меню клиента"),
+        BotCommand(command="admin", description="Панель администратора"),
+        BotCommand(command="excel", description="Скачать таблицу Excel"),
+    ]
+    owner_commands = admin_commands + [
+        BotCommand(command="admins", description="Список администраторов"),
+        BotCommand(command="addadmin", description="Добавить админа (/addadmin ID)"),
+        BotCommand(command="deladmin", description="Удалить админа (/deladmin ID)"),
+    ]
+
+    for idx, aid in enumerate(ADMIN_IDS):
+        try:
+            cmds = owner_commands if idx == 0 else admin_commands
+            await bot_instance.set_my_commands(cmds, scope=BotCommandScopeChat(chat_id=int(aid)))
+        except Exception as exc:
+            logging.warning(f"Не удалось задать команды для админа {aid}: {exc}")
+
+
+async def notify_all_admins(text: str, reply_markup: InlineKeyboardMarkup | None = None):
+    """Отправляет уведомление всем назначенным администраторам."""
+    for aid in ADMIN_IDS:
+        try:
+            await bot_instance.send_message(
+                chat_id=aid,
+                text=text,
+                parse_mode="HTML",
+                reply_markup=reply_markup,
+            )
+        except Exception as exc:
+            logging.warning(f"Не удалось отправить уведомление админу {aid}: {exc}")
 
 
 async def show_main_menu(target: Message | CallbackQuery, state: FSMContext, edit: bool = False):
@@ -244,8 +299,24 @@ async def show_time_selection(callback: CallbackQuery, state: FSMContext, date_s
 # ===================== КОМАНДА /admin И ПАНЕЛЬ РУКОВОДИТЕЛЯ =====================
 
 def is_admin(user_id: int) -> bool:
-    """Проверяет, является ли пользователь назначенным администратором."""
-    return bool(CURRENT_ADMIN_CHAT_ID) and str(user_id) == str(CURRENT_ADMIN_CHAT_ID)
+    """Проверяет, входит ли пользователь в список администраторов."""
+    return str(user_id) in ADMIN_IDS
+
+
+def is_owner(user_id: int) -> bool:
+    """Проверяет, является ли пользователь главным владельцем (первый ID в списке)."""
+    return bool(ADMIN_IDS) and str(user_id) == ADMIN_IDS[0]
+
+
+@dp.message(Command("myid"))
+async def cmd_myid(message: Message):
+    """Скрытая команда (не в меню) — позволяет новому сотруднику узнать свой ID."""
+    await message.answer(
+        f"🆔 Ваш Telegram ID: <code>{message.from_user.id}</code>\n\n"
+        "Перешлите эти цифры руководителю, чтобы он добавил вас командой:\n"
+        f"<code>/addadmin {message.from_user.id}</code>",
+        parse_mode="HTML",
+    )
 
 
 @dp.message(Command("admin"))
@@ -253,20 +324,128 @@ async def cmd_admin(message: Message):
     """Открывает панель администратора (первый запуск привязывает владельца и закрывает доступ остальным)."""
     user_id = str(message.from_user.id)
 
-    if not CURRENT_ADMIN_CHAT_ID:
-        update_admin_id_in_files(user_id)
-        intro = f"🆔 Вы назначены единственным администратором (ID: <code>{user_id}</code>).\n\n"
+    if not ADMIN_IDS:
+        save_admin_ids_to_files([user_id])
+        await sync_bot_commands()
+        intro = f"🆔 Вы назначены главным владельцем (ID: <code>{user_id}</code>).\n\n"
     elif not is_admin(message.from_user.id):
         await message.answer("⛔ Доступ запрещён. Эта команда доступна только администратору салона.")
         return
     else:
-        intro = f"🆔 Администратор: <code>{user_id}</code> (уведомления активны)\n\n"
+        role = "Главный владелец" if is_owner(message.from_user.id) else "Администратор"
+        intro = f"🆔 {role}: <code>{user_id}</code> (уведомления активны)\n\n"
 
     await message.answer(
         "👑 <b>Панель руководителя / администратора</b>\n\n"
         f"{intro}"
         "🔔 Сюда мгновенно прилетают новые заявки с сайта и из бота.\n"
         "Выберите действие:",
+        parse_mode="HTML",
+        reply_markup=kb.admin_panel_keyboard(),
+    )
+
+
+def _format_admins_list_text() -> str:
+    if not ADMIN_IDS:
+        return "Список администраторов пуст."
+    lines = ["👥 <b>Команда администраторов:</b>\n"]
+    for idx, aid in enumerate(ADMIN_IDS):
+        role = "👑 Главный владелец" if idx == 0 else "👤 Администратор"
+        lines.append(f"• {role}: <code>{aid}</code>")
+    lines.append(
+        "\n<b>Как добавить сотрудника:</b>\n"
+        "1. Попросите сотрудника зайти в бота и написать скрытую команду <code>/myid</code> (она не отображается в меню клиентов).\n"
+        "2. Отправьте боту: <code>/addadmin ID_сотрудника</code>\n"
+        "3. Чтобы убрать доступ: <code>/deladmin ID_сотрудника</code>"
+    )
+    return "\n".join(lines)
+
+
+@dp.message(Command("admins"))
+async def cmd_admins(message: Message):
+    if not is_owner(message.from_user.id):
+        await message.answer("⛔ Управление списком администраторов доступно только главному владельцу.")
+        return
+    await message.answer(_format_admins_list_text(), parse_mode="HTML")
+
+
+@dp.message(Command("addadmin"))
+async def cmd_addadmin(message: Message):
+    if not is_owner(message.from_user.id):
+        await message.answer("⛔ Добавлять администраторов может только главный владелец.")
+        return
+
+    parts = (message.text or "").split()
+    if len(parts) < 2 or not parts[1].lstrip("-").isdigit():
+        await message.answer(
+            "Укажите Telegram ID сотрудника после команды, например:\n"
+            "<code>/addadmin 123456789</code>\n\n"
+            "Сотрудник может узнать свой ID, написав боту скрытую команду <code>/myid</code>.",
+            parse_mode="HTML",
+        )
+        return
+
+    new_id = parts[1].strip()
+    if new_id in ADMIN_IDS:
+        await message.answer(f"Пользователь <code>{new_id}</code> уже является администратором.", parse_mode="HTML")
+        return
+
+    save_admin_ids_to_files(ADMIN_IDS + [new_id])
+    await sync_bot_commands()
+    await message.answer(
+        f"✅ Администратор <code>{new_id}</code> добавлен!\n\n"
+        "Ему автоматически открылось личное меню /admin и /excel, а все новые заявки будут приходить вам обоим.",
+        parse_mode="HTML",
+    )
+
+    try:
+        await bot_instance.send_message(
+            chat_id=new_id,
+            text="👑 Руководитель назначил вас администратором салона!\n\nНажмите /admin, чтобы открыть панель управления.",
+        )
+    except Exception:
+        pass
+
+
+@dp.message(Command("deladmin"))
+async def cmd_deladmin(message: Message):
+    if not is_owner(message.from_user.id):
+        await message.answer("⛔ Удалять администраторов может только главный владелец.")
+        return
+
+    parts = (message.text or "").split()
+    if len(parts) < 2:
+        await message.answer("Укажите ID администратора: <code>/deladmin 123456789</code>", parse_mode="HTML")
+        return
+
+    target_id = parts[1].strip()
+    if target_id == ADMIN_IDS[0]:
+        await message.answer("⚠️ Нельзя удалить главного владельца.")
+        return
+    if target_id not in ADMIN_IDS:
+        await message.answer(f"ID <code>{target_id}</code> не найден в списке администраторов.", parse_mode="HTML")
+        return
+
+    updated = [aid for aid in ADMIN_IDS if aid != target_id]
+    save_admin_ids_to_files(updated)
+
+    try:
+        await bot_instance.delete_my_commands(scope=BotCommandScopeChat(chat_id=int(target_id)))
+    except Exception:
+        pass
+    await sync_bot_commands()
+
+    await message.answer(f"❌ Администратор <code>{target_id}</code> удалён и лишён доступа.", parse_mode="HTML")
+
+
+@dp.callback_query(F.data == "adm:admins")
+async def adm_admins_callback(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Доступ только для администратора", show_alert=True)
+        return
+    await callback.answer()
+    await callback.message.edit_text(
+        _format_admins_list_text(),
         parse_mode="HTML",
         reply_markup=kb.admin_panel_keyboard(),
     )
@@ -562,21 +741,14 @@ async def handle_cancel_slot(callback: CallbackQuery):
         reply_markup=kb.my_bookings_keyboard(),
     )
 
-    if CURRENT_ADMIN_CHAT_ID:
-        try:
-            await bot_instance.send_message(
-                chat_id=CURRENT_ADMIN_CHAT_ID,
-                text=(
-                    "⚠️ <b>ОТМЕНА ЗАПИСИ КЛИЕНТОМ</b>\n\n"
-                    f"👤 Клиент: {html.escape(callback.from_user.full_name or '')} ({html.escape(tg_id)})\n"
-                    f"💆 Услуга: {html.escape(removed_service)}\n"
-                    f"📅 Дата: {pretty_date} в {time_str}\n\n"
-                    "Окно автоматически освобождено на сайте и в боте."
-                ),
-                parse_mode="HTML",
-            )
-        except Exception as e:
-            logging.warning(f"Не удалось уведомить админа об отмене: {e}")
+    if ADMIN_IDS:
+        await notify_all_admins(
+            "⚠️ <b>ОТМЕНА ЗАПИСИ КЛИЕНТОМ</b>\n\n"
+            f"👤 Клиент: {html.escape(callback.from_user.full_name or '')} ({html.escape(tg_id)})\n"
+            f"💆 Услуга: {html.escape(removed_service)}\n"
+            f"📅 Дата: {pretty_date} в {time_str}\n\n"
+            "Окно автоматически освобождено на сайте и в боте."
+        )
 
 
 @dp.callback_query(F.data.startswith("rem_ok:"))
@@ -765,28 +937,20 @@ async def confirm_booking(callback: CallbackQuery, state: FSMContext):
             tg_username=tg_username,
         )
 
-        # Оповещаем администратора о новой записи в боте точно так же, как с сайта!
-        if CURRENT_ADMIN_CHAT_ID:
-            try:
-                phone_line = f"📱 <b>Телефон:</b> {html.escape(client_phone)}\n" if client_phone else ""
-                admin_keyboard = build_admin_lead_keyboard(client_phone, tg_username)
-
-                await bot_instance.send_message(
-                    chat_id=CURRENT_ADMIN_CHAT_ID,
-                    text=(
-                        "⚡ <b>НОВАЯ ЗАПИСЬ ЧЕРЕЗ TELEGRAM-БОТА!</b>\n\n"
-                        f"👤 <b>Клиент:</b> {html.escape(client_name)} ({html.escape(tg_username)})\n"
-                        f"{phone_line}"
-                        f"💆 <b>Услуга:</b> {html.escape(service)}\n"
-                        f"📅 <b>Дата:</b> {format_date_ru(date_str)}\n"
-                        f"⏰ <b>Время:</b> {time_str}\n\n"
-                        "Запись уже внесена в расписание на Яндекс Диске."
-                    ),
-                    parse_mode="HTML",
-                    reply_markup=admin_keyboard,
-                )
-            except Exception as e:
-                logging.warning(f"Не удалось отправить уведомление админу: {e}")
+        # Оповещаем всех администраторов о новой записи в боте
+        if ADMIN_IDS:
+            phone_line = f"📱 <b>Телефон:</b> {html.escape(client_phone)}\n" if client_phone else ""
+            admin_keyboard = build_admin_lead_keyboard(client_phone, tg_username)
+            await notify_all_admins(
+                "⚡ <b>НОВАЯ ЗАПИСЬ ЧЕРЕЗ TELEGRAM-БОТА!</b>\n\n"
+                f"👤 <b>Клиент:</b> {html.escape(client_name)} ({html.escape(tg_username)})\n"
+                f"{phone_line}"
+                f"💆 <b>Услуга:</b> {html.escape(service)}\n"
+                f"📅 <b>Дата:</b> {format_date_ru(date_str)}\n"
+                f"⏰ <b>Время:</b> {time_str}\n\n"
+                "Запись уже внесена в расписание на Яндекс Диске.",
+                reply_markup=admin_keyboard,
+            )
 
     except Exception as exc:
         logging.exception("Ошибка при сохранении записи")
@@ -912,17 +1076,9 @@ async def handle_lead_api(request: web.Request) -> web.Response:
 
     keyboard = build_admin_lead_keyboard(phone)
 
-    if CURRENT_ADMIN_CHAT_ID:
-        try:
-            await bot_instance.send_message(
-                chat_id=CURRENT_ADMIN_CHAT_ID,
-                text=message_text,
-                parse_mode="HTML",
-                reply_markup=keyboard
-            )
-            logging.info(f"Лид от {name} успешно отправлен администратору {CURRENT_ADMIN_CHAT_ID}")
-        except Exception as exc:
-            logging.error(f"Не удалось отправить лид в Telegram: {exc}")
+    if ADMIN_IDS:
+        await notify_all_admins(message_text, reply_markup=keyboard)
+        logging.info(f"Лид от {name} отправлен администраторам: {ADMIN_IDS}")
 
     # Сохраняем заявку с сайта в нашу Excel-таблицу на точную дату и время!
     try:
@@ -1100,6 +1256,12 @@ async def main():
         raise ValueError("Не задан BOT_TOKEN в файле .env")
 
     bot_instance = Bot(token=BOT_TOKEN)
+
+    # Настраиваем видимость команд (клиентам — только /start, админам — админка)
+    try:
+        await sync_bot_commands()
+    except Exception as e:
+        logging.warning(f"Не удалось обновить меню команд: {e}")
 
     # 1. Запускаем встроенный веб-сервер для сайта
     try:

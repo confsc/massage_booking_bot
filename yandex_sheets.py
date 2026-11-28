@@ -363,3 +363,101 @@ def add_booking(
 
         _rebuild_sheet(all_bookings)
         return _upload_to_yandex_unlocked()
+
+
+def cancel_booking(tg_identifier: str, date_str: str, time_str: str) -> tuple[bool, str]:
+    """
+    Удаляет запись конкретного пользователя на указанную дату и время.
+    Возвращает (успех, название_услуги).
+    """
+    with _lock:
+        _sync_from_yandex_unlocked()
+        all_bookings = _read_all_bookings()
+
+        new_bookings = []
+        removed_service = ""
+        found = False
+
+        for record in all_bookings:
+            r_date = str(record[2]).strip() if len(record) > 2 and record[2] else ""
+            r_time = str(record[3]).strip() if len(record) > 3 and record[3] else ""
+            r_tg = str(record[5]).strip() if len(record) > 5 and record[5] else ""
+
+            if not found and r_tg == tg_identifier and r_date == date_str and r_time == time_str:
+                found = True
+                removed_service = str(record[1]) if len(record) > 1 and record[1] else ""
+                continue
+            new_bookings.append(record)
+
+        if not found:
+            return False, ""
+
+        _rebuild_sheet(new_bookings)
+        _upload_to_yandex_unlocked()
+        return True, removed_service
+
+
+def get_bookings_for_date(date_str: str) -> list[tuple]:
+    """Возвращает все записи на конкретную дату, отсортированные по времени."""
+    with _lock:
+        _sync_from_yandex_unlocked()
+        all_bookings = _read_all_bookings()
+
+    day_rows = [
+        r for r in all_bookings
+        if len(r) >= 4 and str(r[2]).strip() == date_str
+    ]
+    return sorted(day_rows, key=lambda r: str(r[3]).strip())
+
+
+def get_all_bookings_snapshot() -> list[tuple]:
+    """Возвращает все записи без повторного скачивания (для фоновых проверок)."""
+    with _lock:
+        return _read_all_bookings()
+
+
+def get_salon_stats() -> dict:
+    """Собирает ключевую статистику для панели руководителя."""
+    from datetime import timedelta
+    with _lock:
+        _sync_from_yandex_unlocked()
+        all_bookings = _read_all_bookings()
+
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    tomorrow_str = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+
+    today_count = 0
+    tomorrow_count = 0
+    site_count = 0
+    bot_count = 0
+    service_counts: dict[str, int] = {}
+
+    for r in all_bookings:
+        service = str(r[1]).strip() if len(r) > 1 and r[1] else ""
+        r_date = str(r[2]).strip() if len(r) > 2 and r[2] else ""
+
+        if r_date == today_str:
+            today_count += 1
+        elif r_date == tomorrow_str:
+            tomorrow_count += 1
+
+        if service.startswith("[САЙТ]"):
+            site_count += 1
+            clean_svc = service.replace("[САЙТ]", "").strip()
+        else:
+            bot_count += 1
+            clean_svc = service
+
+        if clean_svc:
+            service_counts[clean_svc] = service_counts.get(clean_svc, 0) + 1
+
+    top_service = max(service_counts, key=service_counts.get) if service_counts else "Пока нет данных"
+
+    return {
+        "total": len(all_bookings),
+        "today": today_count,
+        "tomorrow": tomorrow_count,
+        "from_site": site_count,
+        "from_bot": bot_count,
+        "top_service": top_service,
+    }

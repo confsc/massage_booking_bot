@@ -48,6 +48,48 @@ class BookingState(StatesGroup):
 
 dp = Dispatcher()
 bot_instance: Bot = None
+USER_CACHE_FILE = Path("user_cache.json")
+
+
+def _load_user_cache() -> dict:
+    if USER_CACHE_FILE.exists():
+        try:
+            return json.loads(USER_CACHE_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+
+def _save_user_cache(cache: dict) -> None:
+    try:
+        USER_CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as exc:
+        logging.warning(f"Не удалось сохранить кэш пользователей: {exc}")
+
+
+async def save_user_data(user_id: int, state: FSMContext, **kwargs) -> dict:
+    """Сохраняет данные и в FSMContext, и на диск, чтобы кнопки не умирали после перезапуска бота."""
+    await state.update_data(**kwargs)
+    data = await state.get_data()
+
+    cache = _load_user_cache()
+    uid = str(user_id)
+    user_entry = cache.get(uid, {})
+    user_entry.update(data)
+    cache[uid] = user_entry
+    _save_user_cache(cache)
+    return user_entry
+
+
+async def get_user_data_safe(user_id: int, state: FSMContext) -> dict:
+    """Достает данные из FSMContext, а если бот перезапускался — восстанавливает с диска."""
+    data = await state.get_data()
+    if not data:
+        cache = _load_user_cache()
+        data = cache.get(str(user_id), {})
+        if data:
+            await state.update_data(**data)
+    return data
 
 
 def format_date_ru(date_str: str) -> str:
@@ -124,7 +166,7 @@ def update_admin_id_in_files(chat_id: str):
 
 
 async def show_main_menu(target: Message | CallbackQuery, state: FSMContext, edit: bool = False):
-    data = await state.get_data()
+    data = await get_user_data_safe(target.from_user.id, state)
     name = html.escape(data.get("client_name", ""))
     greeting = f"Рады видеть вас, <b>{name}</b>! 👋\n\n" if name else "👋 <b>Главное меню</b>\n\n"
     text = f"{greeting}Выберите действие:"
@@ -150,7 +192,7 @@ async def show_time_selection(callback: CallbackQuery, state: FSMContext, date_s
         return
 
     free_slots = [slot for slot in WORK_SLOTS if slot not in booked_slots]
-    data = await state.get_data()
+    data = await get_user_data_safe(callback.from_user.id, state)
     service = html.escape(data.get("service", "Не выбрана"))
     pretty_date = format_date_ru(date_str)
 
@@ -203,16 +245,16 @@ async def cmd_admin(message: Message):
 
 @dp.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext):
-    data = await state.get_data()
+    data = await get_user_data_safe(message.from_user.id, state)
     saved_name = data.get("client_name")
     saved_phone = data.get("client_phone")
     await state.clear()
 
     if saved_name and saved_phone:
-        await state.update_data(client_name=saved_name, client_phone=saved_phone)
+        await save_user_data(message.from_user.id, state, client_name=saved_name, client_phone=saved_phone)
         await show_main_menu(message, state, edit=False)
     elif saved_name:
-        await state.update_data(client_name=saved_name)
+        await save_user_data(message.from_user.id, state, client_name=saved_name)
         await state.set_state(BookingState.entering_phone)
         await message.answer(
             "Пожалуйста, укажите ваш номер телефона (нажмите кнопку ниже или введите вручную):",
@@ -235,8 +277,7 @@ async def process_name(message: Message, state: FSMContext):
         await message.answer("⚠️ Пожалуйста, введите корректное имя (минимум 2 символа).")
         return
 
-    await state.update_data(client_name=name)
-    data = await state.get_data()
+    data = await save_user_data(message.from_user.id, state, client_name=name)
 
     if not data.get("client_phone"):
         await state.set_state(BookingState.entering_phone)
@@ -268,7 +309,7 @@ async def process_phone(message: Message, state: FSMContext):
         digits = "7" + digits[1:]
     formatted_phone = f"+{digits}"
 
-    await state.update_data(client_phone=formatted_phone)
+    await save_user_data(message.from_user.id, state, client_phone=formatted_phone)
     await state.set_state(None)
 
     await message.answer("Номер сохранён!", reply_markup=ReplyKeyboardRemove())
@@ -278,18 +319,18 @@ async def process_phone(message: Message, state: FSMContext):
 @dp.callback_query(F.data == "back:mainmenu")
 async def back_to_main_menu(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
-    data = await state.get_data()
+    data = await get_user_data_safe(callback.from_user.id, state)
     saved_name = data.get("client_name")
     saved_phone = data.get("client_phone")
     await state.set_state(None)
-    await state.update_data(client_name=saved_name, client_phone=saved_phone)
+    await save_user_data(callback.from_user.id, state, client_name=saved_name, client_phone=saved_phone)
     await show_main_menu(callback, state, edit=True)
 
 
 @dp.callback_query(F.data == "menu:book")
 async def menu_book(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
-    data = await state.get_data()
+    data = await get_user_data_safe(callback.from_user.id, state)
     if not data.get("client_name"):
         await state.set_state(BookingState.entering_name)
         await callback.message.edit_text(
@@ -377,15 +418,14 @@ async def menu_my_bookings(callback: CallbackQuery, state: FSMContext):
 
 # ===================== ШАГИ БРОНИРОВАНИЯ =====================
 
-@dp.callback_query(BookingState.choosing_service, F.data.startswith("svc:"))
+@dp.callback_query(F.data.startswith("svc:"))
 async def process_service(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     idx = int(callback.data.split(":")[1])
     service = SERVICES[idx]
-    await state.update_data(service=service)
+    data = await save_user_data(callback.from_user.id, state, service=service)
     await state.set_state(BookingState.choosing_month)
 
-    data = await state.get_data()
     name = html.escape(data.get("client_name", ""))
 
     await callback.message.edit_text(
@@ -400,7 +440,7 @@ async def process_service(callback: CallbackQuery, state: FSMContext):
 @dp.callback_query(F.data == "back:services")
 async def back_to_services(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
-    data = await state.get_data()
+    data = await get_user_data_safe(callback.from_user.id, state)
     name = html.escape(data.get("client_name", ""))
     await state.set_state(BookingState.choosing_service)
     await callback.message.edit_text(
@@ -411,15 +451,14 @@ async def back_to_services(callback: CallbackQuery, state: FSMContext):
     )
 
 
-@dp.callback_query(BookingState.choosing_month, F.data.startswith("month:"))
+@dp.callback_query(F.data.startswith("month:"))
 async def process_month(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     year_str, month_str = callback.data.split(":")[1].split("-")
     year, month = int(year_str), int(month_str)
-    await state.update_data(year=year, month=month)
+    data = await save_user_data(callback.from_user.id, state, year=year, month=month)
     await state.set_state(BookingState.choosing_day)
 
-    data = await state.get_data()
     await callback.message.edit_text(
         f"👤 <b>Клиент:</b> {html.escape(data.get('client_name', ''))}\n"
         f"💆 <b>Услуга:</b> {html.escape(data.get('service', ''))}\n"
@@ -433,7 +472,7 @@ async def process_month(callback: CallbackQuery, state: FSMContext):
 @dp.callback_query(F.data == "back:months")
 async def back_to_months(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
-    data = await state.get_data()
+    data = await get_user_data_safe(callback.from_user.id, state)
     await state.set_state(BookingState.choosing_month)
     await callback.message.edit_text(
         f"👤 <b>Клиент:</b> {html.escape(data.get('client_name', ''))}\n"
@@ -444,10 +483,10 @@ async def back_to_months(callback: CallbackQuery, state: FSMContext):
     )
 
 
-@dp.callback_query(BookingState.choosing_day, F.data.startswith("day:"))
+@dp.callback_query(F.data.startswith("day:"))
 async def process_day(callback: CallbackQuery, state: FSMContext):
     date_str = callback.data.split(":")[1]
-    await state.update_data(date_str=date_str)
+    await save_user_data(callback.from_user.id, state, date_str=date_str)
     await callback.answer("Проверяю расписание...")
     await show_time_selection(callback, state, date_str)
 
@@ -455,7 +494,7 @@ async def process_day(callback: CallbackQuery, state: FSMContext):
 @dp.callback_query(F.data == "back:days")
 async def back_to_days(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
-    data = await state.get_data()
+    data = await get_user_data_safe(callback.from_user.id, state)
     year = data.get("year")
     month = data.get("month")
     if not year or not month:
@@ -473,14 +512,21 @@ async def back_to_days(callback: CallbackQuery, state: FSMContext):
     )
 
 
-@dp.callback_query(BookingState.choosing_time, F.data.startswith("time:"))
+@dp.callback_query(F.data.startswith("time:"))
 async def process_time(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     time_str = callback.data.split(":", 1)[1]
-    await state.update_data(time_str=time_str)
+    data = await get_user_data_safe(callback.from_user.id, state)
+    if not data.get("date_str") or not data.get("service"):
+        await callback.message.edit_text(
+            "Сессия обновилась. Нажмите, чтобы начать запись заново:",
+            reply_markup=kb.main_menu_keyboard(),
+        )
+        return
+
+    data = await save_user_data(callback.from_user.id, state, time_str=time_str)
     await state.set_state(BookingState.confirming)
 
-    data = await state.get_data()
     pretty_date = format_date_ru(data["date_str"])
 
     await callback.message.edit_text(
@@ -498,7 +544,7 @@ async def process_time(callback: CallbackQuery, state: FSMContext):
 
 @dp.callback_query(F.data == "back:times")
 async def back_to_times(callback: CallbackQuery, state: FSMContext):
-    data = await state.get_data()
+    data = await get_user_data_safe(callback.from_user.id, state)
     date_str = data.get("date_str")
     if not date_str:
         await callback.answer()
@@ -509,9 +555,14 @@ async def back_to_times(callback: CallbackQuery, state: FSMContext):
     await show_time_selection(callback, state, date_str)
 
 
-@dp.callback_query(BookingState.confirming, F.data == "confirm:yes")
+@dp.callback_query(F.data == "confirm:yes")
 async def confirm_booking(callback: CallbackQuery, state: FSMContext):
-    data = await state.get_data()
+    data = await get_user_data_safe(callback.from_user.id, state)
+    if not data.get("date_str") or not data.get("time_str") or not data.get("service"):
+        await callback.answer("Данные не найдены — начните заново", show_alert=True)
+        await show_main_menu(callback, state, edit=True)
+        return
+
     date_str = data["date_str"]
     time_str = data["time_str"]
     service = data["service"]

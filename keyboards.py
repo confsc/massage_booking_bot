@@ -159,7 +159,8 @@ def admin_panel_keyboard() -> InlineKeyboardMarkup:
     builder.button(text="📆 Записи на завтра",    callback_data="adm:tomorrow")
     builder.button(text="📊 Сводка по салону",    callback_data="adm:stats")
     builder.button(text="📥 Скачать Excel",       callback_data="adm:excel")
-    builder.adjust(2, 1, 1)
+    builder.button(text="👥 Администраторы",      callback_data="adm:admins")
+    builder.adjust(2, 1, 2)
     return builder.as_markup()
 
 

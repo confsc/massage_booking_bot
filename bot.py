@@ -37,6 +37,7 @@ CURRENT_ADMIN_CHAT_ID = ADMIN_CHAT_ID
 
 class BookingState(StatesGroup):
     entering_name    = State()
+    entering_phone   = State()
     choosing_service = State()
     choosing_month   = State()
     choosing_day     = State()
@@ -61,6 +62,35 @@ def format_date_ru(date_str: str) -> str:
 
 def get_tg_identifier(user) -> str:
     return f"@{user.username}" if user.username else f"id:{user.id}"
+
+
+def build_admin_lead_keyboard(phone: str, tg_username: str | None = None) -> InlineKeyboardMarkup:
+    """Создает единую клавиатуру для карточки заявки админу (с сайта и из Telegram)."""
+    clean_phone = "".join(filter(str.isdigit, phone or ""))
+    button_rows = []
+    contact_row = []
+
+    if tg_username and tg_username.startswith("@"):
+        contact_row.append(
+            InlineKeyboardButton(text="✈️ Telegram", url=f"https://t.me/{tg_username.lstrip('@')}")
+        )
+    elif clean_phone:
+        contact_row.append(
+            InlineKeyboardButton(text="✈️ Telegram", url=f"https://t.me/+{clean_phone}")
+        )
+
+    if clean_phone:
+        contact_row.append(
+            InlineKeyboardButton(text="💬 WhatsApp", url=f"https://wa.me/{clean_phone}")
+        )
+
+    if contact_row:
+        button_rows.append(contact_row)
+
+    button_rows.append([
+        InlineKeyboardButton(text="✅ Взял в работу", callback_data=f"lead:claim:{Date_now()}")
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=button_rows)
 
 
 def update_admin_id_in_files(chat_id: str):
@@ -174,11 +204,19 @@ async def cmd_admin(message: Message):
 async def cmd_start(message: Message, state: FSMContext):
     data = await state.get_data()
     saved_name = data.get("client_name")
+    saved_phone = data.get("client_phone")
     await state.clear()
 
-    if saved_name:
-        await state.update_data(client_name=saved_name)
+    if saved_name and saved_phone:
+        await state.update_data(client_name=saved_name, client_phone=saved_phone)
         await show_main_menu(message, state, edit=False)
+    elif saved_name:
+        await state.update_data(client_name=saved_name)
+        await state.set_state(BookingState.entering_phone)
+        await message.answer(
+            "Пожалуйста, укажите ваш номер телефона (нажмите кнопку ниже или введите вручную):",
+            reply_markup=kb.phone_request_keyboard(),
+        )
     else:
         await state.set_state(BookingState.entering_name)
         await message.answer(
@@ -197,7 +235,42 @@ async def process_name(message: Message, state: FSMContext):
         return
 
     await state.update_data(client_name=name)
+    data = await state.get_data()
+
+    if not data.get("client_phone"):
+        await state.set_state(BookingState.entering_phone)
+        await message.answer(
+            f"Приятно познакомиться, <b>{html.escape(name)}</b>!\n\n"
+            "Теперь укажите ваш <b>номер телефона</b> для подтверждения записи "
+            "(нажмите кнопку ниже или напишите цифрами):",
+            parse_mode="HTML",
+            reply_markup=kb.phone_request_keyboard(),
+        )
+        return
+
     await state.set_state(None)
+    await show_main_menu(message, state, edit=False)
+
+
+@dp.message(BookingState.entering_phone)
+async def process_phone(message: Message, state: FSMContext):
+    raw_phone = message.contact.phone_number if message.contact else (message.text or "").strip()
+    digits = "".join(filter(str.isdigit, raw_phone))
+
+    if len(digits) < 7:
+        await message.answer(
+            "⚠️ Пожалуйста, введите корректный номер телефона (или нажмите кнопку «Поделиться номером»)."
+        )
+        return
+
+    if digits.startswith("8") and len(digits) == 11:
+        digits = "7" + digits[1:]
+    formatted_phone = f"+{digits}"
+
+    await state.update_data(client_phone=formatted_phone)
+    await state.set_state(None)
+
+    await message.answer("Номер сохранён!", reply_markup=ReplyKeyboardRemove())
     await show_main_menu(message, state, edit=False)
 
 
@@ -206,9 +279,9 @@ async def back_to_main_menu(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     data = await state.get_data()
     saved_name = data.get("client_name")
+    saved_phone = data.get("client_phone")
     await state.set_state(None)
-    if saved_name:
-        await state.update_data(client_name=saved_name)
+    await state.update_data(client_name=saved_name, client_phone=saved_phone)
     await show_main_menu(callback, state, edit=True)
 
 
@@ -221,6 +294,14 @@ async def menu_book(callback: CallbackQuery, state: FSMContext):
         await callback.message.edit_text(
             "Пожалуйста, введите ваше <b>имя и фамилию</b> ответным сообщением:",
             parse_mode="HTML",
+        )
+        return
+
+    if not data.get("client_phone"):
+        await state.set_state(BookingState.entering_phone)
+        await callback.message.answer(
+            "Пожалуйста, отправьте ваш номер телефона для подтверждения записи:",
+            reply_markup=kb.phone_request_keyboard(),
         )
         return
 
@@ -404,6 +485,7 @@ async def process_time(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text(
         "📋 <b>Проверьте детали вашей записи:</b>\n\n"
         f"👤 <b>Имя:</b> {html.escape(data.get('client_name', ''))}\n"
+        f"📱 <b>Телефон:</b> {html.escape(data.get('client_phone', 'Не указан'))}\n"
         f"💆 <b>Услуга:</b> {html.escape(data['service'])}\n"
         f"📅 <b>Дата:</b> {pretty_date}\n"
         f"⏰ <b>Время:</b> {time_str}\n\n"
@@ -433,6 +515,7 @@ async def confirm_booking(callback: CallbackQuery, state: FSMContext):
     time_str = data["time_str"]
     service = data["service"]
     client_name = data.get("client_name", callback.from_user.full_name or "Без имени")
+    client_phone = data.get("client_phone", "")
 
     await callback.answer("Сохраняю запись...")
 
@@ -446,30 +529,36 @@ async def confirm_booking(callback: CallbackQuery, state: FSMContext):
             return
 
         tg_username = get_tg_identifier(callback.from_user)
+        excel_client_label = f"{client_name} ({client_phone})" if client_phone else client_name
 
         await asyncio.to_thread(
             sheets.add_booking,
             service=service,
             date_str=date_str,
             time_str=time_str,
-            client_name=client_name,
+            client_name=excel_client_label,
             tg_username=tg_username,
         )
 
-        # Оповещаем администратора о новой записи в боте!
+        # Оповещаем администратора о новой записи в боте точно так же, как с сайта!
         if CURRENT_ADMIN_CHAT_ID:
             try:
+                phone_line = f"📱 <b>Телефон:</b> {html.escape(client_phone)}\n" if client_phone else ""
+                admin_keyboard = build_admin_lead_keyboard(client_phone, tg_username)
+
                 await bot_instance.send_message(
                     chat_id=CURRENT_ADMIN_CHAT_ID,
                     text=(
-                        f"⚡ <b>НОВАЯ ЗАПИСЬ ЧЕРЕЗ БОТА!</b>\n\n"
-                        f"👤 Клиент: <b>{client_name}</b> ({tg_username})\n"
-                        f"💆 Услуга: {service}\n"
-                        f"📅 Дата: {format_date_ru(date_str)}\n"
-                        f"⏰ Время: {time_str}\n\n"
-                        f"Запись уже внесена в расписание на Яндекс Диске!"
+                        "⚡ <b>НОВАЯ ЗАПИСЬ ЧЕРЕЗ TELEGRAM-БОТА!</b>\n\n"
+                        f"👤 <b>Клиент:</b> {html.escape(client_name)} ({html.escape(tg_username)})\n"
+                        f"{phone_line}"
+                        f"💆 <b>Услуга:</b> {html.escape(service)}\n"
+                        f"📅 <b>Дата:</b> {format_date_ru(date_str)}\n"
+                        f"⏰ <b>Время:</b> {time_str}\n\n"
+                        "Запись уже внесена в расписание на Яндекс Диске."
                     ),
-                    parse_mode="HTML"
+                    parse_mode="HTML",
+                    reply_markup=admin_keyboard,
                 )
             except Exception as e:
                 logging.warning(f"Не удалось отправить уведомление админу: {e}")
@@ -484,12 +573,13 @@ async def confirm_booking(callback: CallbackQuery, state: FSMContext):
         return
 
     await state.set_state(None)
-    await state.update_data(client_name=client_name)
+    await state.update_data(client_name=client_name, client_phone=client_phone)
     pretty_date = format_date_ru(date_str)
 
     await callback.message.edit_text(
         "✅ <b>Вы успешно записаны!</b>\n\n"
         f"👤 <b>Имя:</b> {html.escape(client_name)}\n"
+        f"📱 <b>Телефон:</b> {html.escape(client_phone or 'Не указан')}\n"
         f"💆 <b>Услуга:</b> {html.escape(service)}\n"
         f"📅 <b>Дата:</b> {pretty_date}\n"
         f"⏰ <b>Время:</b> {time_str}\n\n"
@@ -541,9 +631,9 @@ async def cancel_booking(callback: CallbackQuery, state: FSMContext):
     await callback.answer("Запись отменена")
     data = await state.get_data()
     saved_name = data.get("client_name")
+    saved_phone = data.get("client_phone")
     await state.clear()
-    if saved_name:
-        await state.update_data(client_name=saved_name)
+    await state.update_data(client_name=saved_name, client_phone=saved_phone)
     await show_main_menu(callback, state, edit=True)
 
 
@@ -582,17 +672,7 @@ async def handle_lead_api(request: web.Request) -> web.Response:
         f"📅 <b>Время заявки:</b> {date_str}"
     )
 
-    button_rows = []
-    if clean_phone:
-        button_rows.append([
-            InlineKeyboardButton(text="✈️ Telegram", url=f"https://t.me/+{clean_phone}"),
-            InlineKeyboardButton(text="💬 WhatsApp", url=f"https://wa.me/{clean_phone}"),
-        ])
-    button_rows.append([
-        InlineKeyboardButton(text="✅ Взял в работу", callback_data=f"lead:claim:{Date_now()}")
-    ])
-
-    keyboard = InlineKeyboardMarkup(inline_keyboard=button_rows)
+    keyboard = build_admin_lead_keyboard(phone)
 
     if CURRENT_ADMIN_CHAT_ID:
         try:

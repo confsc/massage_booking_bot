@@ -657,19 +657,32 @@ async def handle_lead_api(request: web.Request) -> web.Response:
     name = data.get("name", "Не указано")
     phone = data.get("phone", "Не указано")
     service = data.get("service", "Не выбрано")
-    preferred_time = data.get("time", "Уточнить")
-    date_str = data.get("date", datetime.now().strftime("%Y-%m-%d %H:%M"))
+    booking_date = (data.get("booking_date") or "").strip() or datetime.now().strftime("%Y-%m-%d")
+    booking_time = (data.get("time") or "").strip() or "10:00"
+
+    # Проверяем, не занято ли выбранное время (если передан конкретный часовой слот)
+    try:
+        booked_slots = await asyncio.to_thread(sheets.get_booked_slots, booking_date)
+        if booking_time in booked_slots:
+            return web.json_response(
+                {"status": "conflict", "message": "Это время уже занято. Выберите другой слот."},
+                status=409,
+                headers={"Access-Control-Allow-Origin": "*"},
+            )
+    except Exception as exc:
+        logging.warning(f"Не удалось проверить слоты при записи с сайта: {exc}")
 
     clean_phone = "".join(filter(str.isdigit, phone))
     clickable_phone = f"+{clean_phone}" if clean_phone else html.escape(phone)
+    pretty_date = format_date_ru(booking_date)
 
     message_text = (
         "🔥 <b>НОВАЯ ЗАЯВКА С САЙТА!</b>\n\n"
         f"👤 <b>Клиент:</b> {html.escape(name)}\n"
         f"📱 <b>Телефон:</b> {clickable_phone}\n"
         f"💆 <b>Услуга:</b> {html.escape(service)}\n"
-        f"🕒 <b>Желаемое время:</b> {html.escape(preferred_time)}\n"
-        f"📅 <b>Время заявки:</b> {date_str}"
+        f"📅 <b>Дата записи:</b> {pretty_date}\n"
+        f"⏰ <b>Время:</b> {html.escape(booking_time)}"
     )
 
     keyboard = build_admin_lead_keyboard(phone)
@@ -686,13 +699,13 @@ async def handle_lead_api(request: web.Request) -> web.Response:
         except Exception as exc:
             logging.error(f"Не удалось отправить лид в Telegram: {exc}")
 
-    # Сохраняем заявку с сайта в нашу Excel-таблицу!
+    # Сохраняем заявку с сайта в нашу Excel-таблицу на точную дату и время!
     try:
         await asyncio.to_thread(
             sheets.add_booking,
             service=f"[САЙТ] {service}",
-            date_str=datetime.now().strftime("%Y-%m-%d"),
-            time_str=preferred_time[:10] if preferred_time else "Заявка",
+            date_str=booking_date,
+            time_str=booking_time,
             client_name=name,
             tg_username=f"тел: {phone}",
         )
@@ -702,6 +715,32 @@ async def handle_lead_api(request: web.Request) -> web.Response:
     return web.json_response(
         {"status": "ok", "message": "Lead received"},
         headers={"Access-Control-Allow-Origin": "*"}
+    )
+
+
+async def handle_slots_api(request: web.Request) -> web.Response:
+    """Возвращает занятые и свободные слоты на выбранную дату (YYYY-MM-DD)."""
+    if request.method == "OPTIONS":
+        return web.Response(headers={
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+        })
+
+    date_str = request.query.get("date", "").strip()
+    if not date_str:
+        date_str = datetime.now().strftime("%Y-%m-%d")
+
+    try:
+        booked = await asyncio.to_thread(sheets.get_booked_slots, date_str)
+    except Exception as exc:
+        logging.warning(f"Ошибка чтения слотов для сайта: {exc}")
+        booked = []
+
+    free = [slot for slot in WORK_SLOTS if slot not in booked]
+    return web.json_response(
+        {"date": date_str, "all": WORK_SLOTS, "booked": booked, "free": free},
+        headers={"Access-Control-Allow-Origin": "*"},
     )
 
 
@@ -715,6 +754,8 @@ async def start_web_server():
     app = web.Application()
     app.router.add_post("/api/lead", handle_lead_api)
     app.router.add_options("/api/lead", handle_lead_api)
+    app.router.add_get("/api/slots", handle_slots_api)
+    app.router.add_options("/api/slots", handle_slots_api)
 
     runner = web.AppRunner(app)
     await runner.setup()

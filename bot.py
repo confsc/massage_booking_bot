@@ -505,10 +505,12 @@ async def confirm_booking(callback: CallbackQuery, state: FSMContext):
 async def handle_claim_lead(callback: CallbackQuery):
     """Когда администратор нажимает 'Взял в работу'."""
     await callback.answer("Заявка взята в работу!")
-    admin_name = callback.from_user.full_name or f"@{callback.from_user.username}"
-    original_text = callback.message.html_text
+    admin_name = html.escape(callback.from_user.full_name or f"@{callback.from_user.username}")
+    original_text = callback.message.html_text or ""
 
-    # Обновляем текст сообщения
+    if "ВЗЯТО В РАБОТУ" in original_text:
+        return
+
     new_text = (
         f"{original_text}\n\n"
         f"━━━━━━━━━━━━━━━━━━\n"
@@ -517,11 +519,15 @@ async def handle_claim_lead(callback: CallbackQuery):
         f"Время ответа: {datetime.now().strftime('%H:%M:%S')}"
     )
 
-    # Оставляем только кнопку звонка
+    # Убираем кнопку «Взял в работу», оставляем только кнопки связи
+    existing_rows = callback.message.reply_markup.inline_keyboard if callback.message.reply_markup else []
+    contact_rows = [row for row in existing_rows if any(btn.url for btn in row)]
+    new_markup = InlineKeyboardMarkup(inline_keyboard=contact_rows) if contact_rows else None
+
     await callback.message.edit_text(
         new_text,
         parse_mode="HTML",
-        reply_markup=callback.message.reply_markup
+        reply_markup=new_markup
     )
 
 
@@ -565,27 +571,28 @@ async def handle_lead_api(request: web.Request) -> web.Response:
     date_str = data.get("date", datetime.now().strftime("%Y-%m-%d %H:%M"))
 
     clean_phone = "".join(filter(str.isdigit, phone))
-    wa_link = f"https://wa.me/{clean_phone}" if clean_phone else "#"
-    tel_link = f"tel:+{clean_phone}" if clean_phone else "#"
+    clickable_phone = f"+{clean_phone}" if clean_phone else html.escape(phone)
 
     message_text = (
         "🔥 <b>НОВАЯ ЗАЯВКА С САЙТА!</b>\n\n"
         f"👤 <b>Клиент:</b> {html.escape(name)}\n"
-        f"📱 <b>Телефон:</b> <code>{html.escape(phone)}</code>\n"
+        f"📱 <b>Телефон:</b> {clickable_phone}\n"
         f"💆 <b>Услуга:</b> {html.escape(service)}\n"
         f"🕒 <b>Желаемое время:</b> {html.escape(preferred_time)}\n"
         f"📅 <b>Время заявки:</b> {date_str}"
     )
 
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="📞 Позвонить", url=tel_link),
-            InlineKeyboardButton(text="💬 WhatsApp", url=wa_link)
-        ],
-        [
-            InlineKeyboardButton(text="✅ Взял в работу", callback_data=f"lead:claim:{Date_now()}")
-        ]
+    button_rows = []
+    if clean_phone:
+        button_rows.append([
+            InlineKeyboardButton(text="✈️ Telegram", url=f"https://t.me/+{clean_phone}"),
+            InlineKeyboardButton(text="💬 WhatsApp", url=f"https://wa.me/{clean_phone}"),
+        ])
+    button_rows.append([
+        InlineKeyboardButton(text="✅ Взял в работу", callback_data=f"lead:claim:{Date_now()}")
     ])
+
+    keyboard = InlineKeyboardMarkup(inline_keyboard=button_rows)
 
     if CURRENT_ADMIN_CHAT_ID:
         try:

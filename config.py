@@ -5,11 +5,17 @@ load_dotenv()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 
-# Токен Яндекс Диска (вместо сложного Google credentials.json)
+# Токен Яндекс Диска
 YANDEX_DISK_TOKEN = os.getenv("YANDEX_DISK_TOKEN", "").strip()
 
 # Имя файла на Яндекс Диске и локально
 EXCEL_FILE_NAME = os.getenv("EXCEL_FILE_NAME", "Записи_салона.xlsx").strip()
+
+# ID чата администратора (куда приходят заявки с сайта)
+ADMIN_CHAT_ID = os.getenv("ADMIN_CHAT_ID", "").strip()
+
+# Порт локального веб-сервера для приема заявок с сайта
+WEB_PORT = int(os.getenv("WEB_PORT", "8080"))
 
 # Доступные виды массажа
 SERVICES = [

@@ -131,11 +131,44 @@ def confirm_keyboard() -> InlineKeyboardMarkup:
 
 
 # ------------------------------------------------------------------ #
-#  КНОПКИ ДЛЯ ЭКРАНА "МОИ ЗАПИСИ"
+#  КНОПКИ ДЛЯ ЭКРАНА "МОИ ЗАПИСИ" (С ОТМЕНОЙ)
 # ------------------------------------------------------------------ #
-def my_bookings_keyboard() -> InlineKeyboardMarkup:
+def my_bookings_keyboard(upcoming_slots: list[tuple[str, str]] | None = None) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
+    if upcoming_slots:
+        for date_str, time_str in upcoming_slots[:5]:
+            # date_str: YYYY-MM-DD -> DD.MM
+            parts = date_str.split("-")
+            short_date = f"{parts[2]}.{parts[1]}" if len(parts) == 3 else date_str
+            builder.button(
+                text=f"❌ Отменить запись {short_date} в {time_str}",
+                callback_data=f"cancel_slot:{date_str}|{time_str}",
+            )
     builder.button(text="📝 Записаться ещё",   callback_data="menu:book")
     builder.button(text="« Главное меню",       callback_data="back:mainmenu")
+    builder.adjust(1)
+    return builder.as_markup()
+
+
+# ------------------------------------------------------------------ #
+#  ПАНЕЛЬ АДМИНИСТРАТОРА / РУКОВОДИТЕЛЯ
+# ------------------------------------------------------------------ #
+def admin_panel_keyboard() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="📅 Записи на сегодня",   callback_data="adm:today")
+    builder.button(text="📆 Записи на завтра",    callback_data="adm:tomorrow")
+    builder.button(text="📊 Сводка по салону",    callback_data="adm:stats")
+    builder.button(text="📥 Скачать Excel",       callback_data="adm:excel")
+    builder.adjust(2, 1, 1)
+    return builder.as_markup()
+
+
+# ------------------------------------------------------------------ #
+#  КНОПКИ ДЛЯ НАПОМИНАНИЯ КЛИЕНТУ ЗА 2 ЧАСА ДО ВИЗИТА
+# ------------------------------------------------------------------ #
+def reminder_keyboard(date_str: str, time_str: str) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="✅ Подтверждаю, приду", callback_data=f"rem_ok:{date_str}|{time_str}")
+    builder.button(text="❌ Отменить визит",     callback_data=f"cancel_slot:{date_str}|{time_str}")
     builder.adjust(1)
     return builder.as_markup()

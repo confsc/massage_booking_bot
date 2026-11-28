@@ -243,15 +243,28 @@ async def show_time_selection(callback: CallbackQuery, state: FSMContext, date_s
 
 # ===================== КОМАНДА /admin И ПАНЕЛЬ РУКОВОДИТЕЛЯ =====================
 
+def is_admin(user_id: int) -> bool:
+    """Проверяет, является ли пользователь назначенным администратором."""
+    return bool(CURRENT_ADMIN_CHAT_ID) and str(user_id) == str(CURRENT_ADMIN_CHAT_ID)
+
+
 @dp.message(Command("admin"))
 async def cmd_admin(message: Message):
-    """Назначает пользователя администратором и открывает панель управления."""
+    """Открывает панель администратора (первый запуск привязывает владельца и закрывает доступ остальным)."""
     user_id = str(message.from_user.id)
-    update_admin_id_in_files(user_id)
+
+    if not CURRENT_ADMIN_CHAT_ID:
+        update_admin_id_in_files(user_id)
+        intro = f"🆔 Вы назначены единственным администратором (ID: <code>{user_id}</code>).\n\n"
+    elif not is_admin(message.from_user.id):
+        await message.answer("⛔ Доступ запрещён. Эта команда доступна только администратору салона.")
+        return
+    else:
+        intro = f"🆔 Администратор: <code>{user_id}</code> (уведомления активны)\n\n"
 
     await message.answer(
         "👑 <b>Панель руководителя / администратора</b>\n\n"
-        f"🆔 Ваш Telegram ID: <code>{user_id}</code> (уведомления подключены)\n\n"
+        f"{intro}"
         "🔔 Сюда мгновенно прилетают новые заявки с сайта и из бота.\n"
         "Выберите действие:",
         parse_mode="HTML",
@@ -277,6 +290,9 @@ async def _format_day_schedule(date_str: str, title: str) -> str:
 
 @dp.callback_query(F.data == "adm:today")
 async def adm_today(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Доступ только для администратора", show_alert=True)
+        return
     await callback.answer("Загружаю расписание...")
     today_str = datetime.now().strftime("%Y-%m-%d")
     text = await _format_day_schedule(today_str, "Записи на сегодня")
@@ -285,6 +301,9 @@ async def adm_today(callback: CallbackQuery):
 
 @dp.callback_query(F.data == "adm:tomorrow")
 async def adm_tomorrow(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Доступ только для администратора", show_alert=True)
+        return
     await callback.answer("Загружаю расписание...")
     from datetime import timedelta
     tmrw_str = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
@@ -294,6 +313,9 @@ async def adm_tomorrow(callback: CallbackQuery):
 
 @dp.callback_query(F.data == "adm:stats")
 async def adm_stats(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Доступ только для администратора", show_alert=True)
+        return
     await callback.answer("Считаю статистику...")
     stats = await asyncio.to_thread(sheets.get_salon_stats)
     text = (
@@ -310,6 +332,9 @@ async def adm_stats(callback: CallbackQuery):
 
 @dp.callback_query(F.data == "adm:excel")
 async def adm_excel(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Доступ только для администратора", show_alert=True)
+        return
     await callback.answer("Готовлю файл...")
     if not sheets.LOCAL_FILE_PATH.exists():
         await asyncio.to_thread(sheets.sync_from_yandex)
@@ -966,7 +991,11 @@ async def start_web_server():
 
 @dp.message(Command("excel"))
 async def cmd_excel(message: Message):
-    """Отправляет актуальный файл Excel прямо в Telegram."""
+    """Отправляет актуальный файл Excel прямо в Telegram (только администратору)."""
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Доступ запрещён. Выгрузка таблицы доступна только администратору.")
+        return
+
     if not sheets.LOCAL_FILE_PATH.exists():
         await asyncio.to_thread(sheets.sync_from_yandex)
 

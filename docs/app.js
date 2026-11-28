@@ -138,14 +138,14 @@ function setupFormHandler() {
 
     // 2. Если не ушло локально, отправляем напрямую через Telegram Bot API
     if (!sent && CONFIG.BOT_TOKEN && CONFIG.ADMIN_CHAT_ID) {
-      const cleanPhone = phone.replace(/[^\d+]/g, "");
-      const waLink = `https://wa.me/${cleanPhone.replace("+", "")}`;
-      const telLink = `tel:${cleanPhone}`;
+      const cleanDigits = phone.replace(/\D/g, "");
+      const waLink = `https://wa.me/${cleanDigits}`;
+      const tgLink = `https://t.me/+${cleanDigits}`;
 
       const messageText = 
         `🔥 <b>НОВАЯ ЗАЯВКА С САЙТА!</b>\n\n` +
         `👤 <b>Клиент:</b> ${name}\n` +
-        `📱 <b>Телефон:</b> <code>${phone}</code>\n` +
+        `📱 <b>Телефон:</b> +${cleanDigits}\n` +
         `💆 <b>Услуга:</b> ${service}\n` +
         `🕒 <b>Время:</b> ${time}\n` +
         `📅 <b>Дата заявки:</b> ${dateFormatted}`;
@@ -153,7 +153,7 @@ function setupFormHandler() {
       const keyboard = {
         inline_keyboard: [
           [
-            { text: "📞 Позвонить", url: telLink },
+            { text: "✈️ Telegram", url: tgLink },
             { text: "💬 WhatsApp", url: waLink }
           ],
           [

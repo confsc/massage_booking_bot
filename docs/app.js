@@ -1,11 +1,17 @@
+const DEFAULT_WORK_SLOTS = [
+  "10:00", "11:00", "12:00", "13:00", "14:00",
+  "15:00", "16:00", "17:00", "18:00", "19:00"
+];
+
 // Инициализация страницы
 document.addEventListener("DOMContentLoaded", () => {
   setupPhoneMask();
   setupBotLinks();
+  setupDateAndSlots();
   setupFormHandler();
 });
 
-// Клик по карточке услуги в каталоге
+// Клик по строке услуги в прайс-листе
 function selectService(serviceName) {
   const select = document.getElementById("serviceSelect");
   if (select) {
@@ -17,20 +23,18 @@ function selectService(serviceName) {
     }
   }
 
-  // Плавный скролл к форме
   const bookingSection = document.getElementById("booking");
   if (bookingSection) {
     bookingSection.scrollIntoView({ behavior: "smooth" });
   }
 
-  // Фокус на поле имени
   const nameInput = document.getElementById("clientName");
   if (nameInput) {
     setTimeout(() => nameInput.focus(), 500);
   }
 }
 
-// Настройка прямых ссылок на бота
+// Прямые ссылки на бота
 function setupBotLinks() {
   if (CONFIG.BOT_USERNAME) {
     const cleanUsername = CONFIG.BOT_USERNAME.replace("@", "");
@@ -40,7 +44,102 @@ function setupBotLinks() {
   }
 }
 
-// Маска для ввода номера телефона (+7 ...)
+// Инициализация календаря даты и загрузки свободных слотов
+function setupDateAndSlots() {
+  const dateInput = document.getElementById("bookingDate");
+  if (!dateInput) return;
+
+  const today = new Date();
+  const yyyy = today.getFullYear();
+  const mm = String(today.getMonth() + 1).padStart(2, "0");
+  const dd = String(today.getDate()).padStart(2, "0");
+  const todayStr = `${yyyy}-${mm}-${dd}`;
+
+  dateInput.min = todayStr;
+  dateInput.value = todayStr;
+
+  loadSlotsForDate(todayStr);
+
+  dateInput.addEventListener("change", () => {
+    if (dateInput.value) {
+      loadSlotsForDate(dateInput.value);
+    }
+  });
+}
+
+// Загружаем занятые и свободные часы с сервера бота (или fallback)
+async function loadSlotsForDate(dateStr) {
+  const grid = document.getElementById("timeSlotsGrid");
+  const hiddenTime = document.getElementById("bookingTime");
+  const hint = document.getElementById("slotsStatusHint");
+  if (!grid || !hiddenTime) return;
+
+  hiddenTime.value = "";
+  grid.innerHTML = "";
+  if (hint) hint.textContent = "проверка расписания...";
+
+  let allSlots = DEFAULT_WORK_SLOTS;
+  let bookedSlots = [];
+  let liveConnected = false;
+
+  try {
+    const resp = await fetch(`http://localhost:8080/api/slots?date=${encodeURIComponent(dateStr)}`);
+    if (resp.ok) {
+      const data = await resp.json();
+      allSlots = data.all || DEFAULT_WORK_SLOTS;
+      bookedSlots = data.booked || [];
+      liveConnected = true;
+    }
+  } catch (_) {
+    // Если локальный бот не запущен — показываем стандартные слоты
+  }
+
+  if (hint) {
+    if (liveConnected) {
+      const freeCount = allSlots.filter(s => !bookedSlots.includes(s)).length;
+      hint.textContent = freeCount > 0 ? `(свободно ${freeCount} из ${allSlots.length})` : "(мест нет)";
+    } else {
+      hint.textContent = "(выберите удобный час)";
+    }
+  }
+
+  allSlots.forEach(slot => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "slot-btn";
+    btn.textContent = slot;
+
+    const isBooked = bookedSlots.includes(slot);
+    if (isBooked) {
+      btn.disabled = true;
+      btn.title = "Это время уже занято";
+    } else {
+      btn.addEventListener("click", () => {
+        grid.querySelectorAll(".slot-btn").forEach(b => b.classList.remove("selected"));
+        btn.classList.add("selected");
+        hiddenTime.value = slot;
+      });
+    }
+
+    grid.appendChild(btn);
+  });
+}
+
+// Форматирование даты YYYY-MM-DD -> "3 декабря 2026"
+function formatDateRu(dateStr) {
+  const months = [
+    "января", "февраля", "марта", "апреля", "мая", "июня",
+    "июля", "августа", "сентября", "октября", "ноября", "декабря"
+  ];
+  const parts = dateStr.split("-");
+  if (parts.length !== 3) return dateStr;
+  const year = parts[0];
+  const monthIdx = parseInt(parts[1], 10) - 1;
+  const day = parseInt(parts[2], 10);
+  return `${day} ${months[monthIdx] || ""} ${year}`;
+}
+
+// Маска для ввода номера телефона
 function setupPhoneMask() {
   const phoneInput = document.getElementById("clientPhone");
   if (!phoneInput) return;
@@ -56,24 +155,16 @@ function setupPhoneMask() {
     if (value[0] === "8") value = "7" + value.substring(1);
 
     let formatted = "+7 ";
-    if (value.length > 1) {
-      formatted += "(" + value.substring(1, 4);
-    }
-    if (value.length >= 5) {
-      formatted += ") " + value.substring(4, 7);
-    }
-    if (value.length >= 8) {
-      formatted += "-" + value.substring(7, 9);
-    }
-    if (value.length >= 10) {
-      formatted += "-" + value.substring(9, 11);
-    }
+    if (value.length > 1) formatted += "(" + value.substring(1, 4);
+    if (value.length >= 5) formatted += ") " + value.substring(4, 7);
+    if (value.length >= 8) formatted += "-" + value.substring(7, 9);
+    if (value.length >= 10) formatted += "-" + value.substring(9, 11);
 
     e.target.value = formatted;
   });
 }
 
-// Обработка отправки формы
+// Отправка формы
 function setupFormHandler() {
   const form = document.getElementById("leadForm");
   const submitBtn = document.getElementById("submitBtn");
@@ -90,65 +181,82 @@ function setupFormHandler() {
     const name = document.getElementById("clientName").value.trim();
     const phone = document.getElementById("clientPhone").value.trim();
     const service = document.getElementById("serviceSelect").value;
-    const time = document.getElementById("preferredTime").value.trim() || "Уточнить при звонке";
+    const bookingDate = document.getElementById("bookingDate").value;
+    const bookingTime = document.getElementById("bookingTime").value;
 
     if (phone.length < 16) {
       alert("Пожалуйста, введите полный номер телефона.");
       return;
     }
 
-    // Включаем спиннер
+    if (!bookingDate) {
+      alert("Пожалуйста, выберите дату посещения.");
+      return;
+    }
+
+    if (!bookingTime) {
+      alert("Пожалуйста, выберите свободное время из списка.");
+      return;
+    }
+
     submitBtn.disabled = true;
     btnText.style.display = "none";
     btnSpinner.style.display = "inline-block";
     formSuccess.style.display = "none";
     formError.style.display = "none";
 
-    const now = new Date();
-    const dateFormatted = now.toLocaleString("ru-RU", {
-      day: "numeric",
-      month: "long",
-      hour: "2-digit",
-      minute: "2-digit"
-    });
-
     const leadData = {
       name,
       phone,
       service,
-      time,
-      date: dateFormatted
+      booking_date: bookingDate,
+      time: bookingTime,
+      date: formatDateRu(bookingDate)
     };
 
     let sent = false;
+    let conflictMsg = "";
 
-    // 1. Попытка отправить через локальный сервер бота (если запущен)
+    // 1. Отправка через локальный сервер бота
     try {
       const localResp = await fetch("http://localhost:8080/api/lead", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(leadData)
       });
+
       if (localResp.ok) {
         sent = true;
+      } else if (localResp.status === 409) {
+        const errData = await localResp.json();
+        conflictMsg = errData.message || "Это время уже занято.";
       }
     } catch (_) {
-      // Локальный сервер не запущен — переходим к прямому Telegram API
+      // Локальный сервер не запущен — пробуем прямой Telegram Bot API
     }
 
-    // 2. Если не ушло локально, отправляем напрямую через Telegram Bot API
+    if (conflictMsg) {
+      submitBtn.disabled = false;
+      btnText.style.display = "inline";
+      btnSpinner.style.display = "none";
+      alert(conflictMsg);
+      loadSlotsForDate(bookingDate);
+      return;
+    }
+
+    // 2. Fallback через прямой Telegram API
     if (!sent && CONFIG.BOT_TOKEN && CONFIG.ADMIN_CHAT_ID) {
       const cleanDigits = phone.replace(/\D/g, "");
       const waLink = `https://wa.me/${cleanDigits}`;
       const tgLink = `https://t.me/+${cleanDigits}`;
 
-      const messageText = 
+      const messageText =
         `🔥 <b>НОВАЯ ЗАЯВКА С САЙТА!</b>\n\n` +
         `👤 <b>Клиент:</b> ${name}\n` +
         `📱 <b>Телефон:</b> +${cleanDigits}\n` +
         `💆 <b>Услуга:</b> ${service}\n` +
-        `🕒 <b>Время:</b> ${time}\n` +
-        `📅 <b>Дата заявки:</b> ${dateFormatted}`;
+        `📅 <b>Дата записи:</b> ${formatDateRu(bookingDate)}\n` +
+        `⏰ <b>Время:</b> ${bookingTime}`;
 
       const keyboard = {
         inline_keyboard: [
@@ -173,30 +281,24 @@ function setupFormHandler() {
             reply_markup: keyboard
           })
         });
-
-        if (tgResp.ok) {
-          sent = true;
-        }
+        if (tgResp.ok) sent = true;
       } catch (err) {
         console.error("Ошибка отправки в Telegram:", err);
       }
     }
 
-    // Возвращаем кнопку в исходное состояние
     submitBtn.disabled = false;
     btnText.style.display = "inline";
     btnSpinner.style.display = "none";
 
-    // Сохраняем локально в историю браузера (чтобы заявка не потерялась ни в коем случае)
     const localLeads = JSON.parse(localStorage.getItem("massage_leads") || "[]");
     localLeads.push(leadData);
     localStorage.setItem("massage_leads", JSON.stringify(localLeads));
 
-    // Показываем статус успеха
     formSuccess.style.display = "block";
-    form.reset();
-
-    // Плавно скроллим к сообщению об успехе
+    document.getElementById("clientName").value = "";
+    document.getElementById("clientPhone").value = "";
+    loadSlotsForDate(bookingDate);
     formSuccess.scrollIntoView({ behavior: "smooth" });
   });
 }

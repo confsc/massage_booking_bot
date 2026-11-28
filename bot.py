@@ -1,51 +1,98 @@
 import asyncio
 import html
+import json
 import logging
 from datetime import datetime
+from pathlib import Path
 
+from aiohttp import web
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    ReplyKeyboardRemove,
+)
 
-from config import BOT_TOKEN, MONTHS_RU, SERVICES, WORK_SLOTS
+from config import (
+    ADMIN_CHAT_ID,
+    BOT_TOKEN,
+    MONTHS_RU,
+    SERVICES,
+    WEB_PORT,
+    WORK_SLOTS,
+)
 import keyboards as kb
 import yandex_sheets as sheets
 
 logging.basicConfig(level=logging.INFO)
 
+# Глобальный ID администратора (может обновляться на лету по команде /admin)
+CURRENT_ADMIN_CHAT_ID = ADMIN_CHAT_ID
+
 
 class BookingState(StatesGroup):
-    entering_name    = State()   # Ввод имени
-    choosing_service = State()   # Выбор услуги
-    choosing_month   = State()   # Выбор месяца
-    choosing_day     = State()   # Выбор дня
-    choosing_time    = State()   # Выбор времени
-    confirming       = State()   # Подтверждение
+    entering_name    = State()
+    choosing_service = State()
+    choosing_month   = State()
+    choosing_day     = State()
+    choosing_time    = State()
+    confirming       = State()
 
 
 dp = Dispatcher()
+bot_instance: Bot = None
 
 
 def format_date_ru(date_str: str) -> str:
-    """Преобразует '2026-11-29' в '29 ноября 2026'."""
-    dt = datetime.strptime(date_str, "%Y-%m-%d")
-    month_name = MONTHS_RU[dt.month].lower()
-    if dt.month in (3, 8):
-        month_genitive = f"{month_name}а"
-    else:
-        month_genitive = f"{month_name[:-1]}я"
-    return f"{dt.day} {month_genitive} {dt.year}"
+    """'2026-11-29' → '29 ноября 2026'"""
+    try:
+        dt = datetime.strptime(date_str, "%Y-%m-%d")
+        month_name = MONTHS_RU[dt.month].lower()
+        month_genitive = f"{month_name}а" if dt.month in (3, 8) else f"{month_name[:-1]}я"
+        return f"{dt.day} {month_genitive} {dt.year}"
+    except Exception:
+        return date_str
 
 
 def get_tg_identifier(user) -> str:
-    """Единый идентификатор пользователя Telegram для таблицы."""
     return f"@{user.username}" if user.username else f"id:{user.id}"
 
 
+def update_admin_id_in_files(chat_id: str):
+    """Обновляет ADMIN_CHAT_ID в .env и website/config.js, чтобы работало при перезапусках."""
+    global CURRENT_ADMIN_CHAT_ID
+    CURRENT_ADMIN_CHAT_ID = str(chat_id)
+
+    # 1. Обновляем .env
+    env_path = Path(".env")
+    if env_path.exists():
+        content = env_path.read_text(encoding="utf-8")
+        if "ADMIN_CHAT_ID=" in content:
+            lines = []
+            for line in content.splitlines():
+                if line.startswith("ADMIN_CHAT_ID="):
+                    lines.append(f"ADMIN_CHAT_ID={chat_id}")
+                else:
+                    lines.append(line)
+            env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        else:
+            env_path.write_text(content.strip() + f"\nADMIN_CHAT_ID={chat_id}\n", encoding="utf-8")
+
+    # 2. Обновляем website/config.js
+    cfg_js_path = Path("website/config.js")
+    if cfg_js_path.exists():
+        js_content = cfg_js_path.read_text(encoding="utf-8")
+        import re
+        new_js = re.sub(r'ADMIN_CHAT_ID:\s*".*?"', f'ADMIN_CHAT_ID: "{chat_id}"', js_content)
+        cfg_js_path.write_text(new_js, encoding="utf-8")
+
+
 async def show_main_menu(target: Message | CallbackQuery, state: FSMContext, edit: bool = False):
-    """Показывает главное меню (Записаться / Мои записи)."""
     data = await state.get_data()
     name = html.escape(data.get("client_name", ""))
     greeting = f"Рады видеть вас, <b>{name}</b>! 👋\n\n" if name else "👋 <b>Главное меню</b>\n\n"
@@ -60,7 +107,6 @@ async def show_main_menu(target: Message | CallbackQuery, state: FSMContext, edi
 
 
 async def show_time_selection(callback: CallbackQuery, state: FSMContext, date_str: str):
-    """Загружает занятые слоты из таблицы и показывает свободные."""
     try:
         booked_slots = await asyncio.to_thread(sheets.get_booked_slots, date_str)
     except Exception as exc:
@@ -105,7 +151,24 @@ async def show_time_selection(callback: CallbackQuery, state: FSMContext, date_s
     )
 
 
-# ===================== СТАРТ И ГЛАВНОЕ МЕНЮ =====================
+# ===================== КОМАНДА /admin =====================
+
+@dp.message(Command("admin"))
+async def cmd_admin(message: Message):
+    """Назначает пользователя администратором, куда шлются все заявки с сайта."""
+    user_id = str(message.from_user.id)
+    update_admin_id_in_files(user_id)
+
+    await message.answer(
+        "👑 <b>Вы успешно назначены администратором салона!</b>\n\n"
+        f"🆔 Ваш Telegram ID: <code>{user_id}</code>\n\n"
+        "🔔 Теперь <b>любая заявка</b>, отправленная клиентом через сайт, будет мгновенно прилетать вам в этот диалог с кнопками быстрого звонка и связи в WhatsApp!\n\n"
+        "Попробуйте прямо сейчас открыть сайт и отправить тестовую заявку!",
+        parse_mode="HTML"
+    )
+
+
+# ===================== СТАРТ И МЕНЮ =====================
 
 @dp.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext):
@@ -119,8 +182,8 @@ async def cmd_start(message: Message, state: FSMContext):
     else:
         await state.set_state(BookingState.entering_name)
         await message.answer(
-            "👋 Добро пожаловать в массажный салон!\n\n"
-            "Для начала, пожалуйста, введите ваше <b>имя и фамилию</b>:",
+            "👋 Добро пожаловать в салон массажа «Релакс»!\n\n"
+            "Для записи, пожалуйста, введите ваше <b>имя и фамилию</b>:",
             parse_mode="HTML",
             reply_markup=ReplyKeyboardRemove(),
         )
@@ -230,7 +293,7 @@ async def menu_my_bookings(callback: CallbackQuery, state: FSMContext):
     )
 
 
-# ===================== ШАГ 1: УСЛУГА =====================
+# ===================== ШАГИ БРОНИРОВАНИЯ =====================
 
 @dp.callback_query(BookingState.choosing_service, F.data.startswith("svc:"))
 async def process_service(callback: CallbackQuery, state: FSMContext):
@@ -260,13 +323,11 @@ async def back_to_services(callback: CallbackQuery, state: FSMContext):
     await state.set_state(BookingState.choosing_service)
     await callback.message.edit_text(
         f"👤 <b>Клиент:</b> {name}\n\n"
-        "💆 <b>Выберите вид услуги:</b>" if name else "💆 <b>Выберите вид услуги:</b>",
+        "💆 <b>Выберите вид услуги:</b>",
         parse_mode="HTML",
         reply_markup=kb.services_keyboard(),
     )
 
-
-# ===================== ШАГ 2: МЕСЯЦ =====================
 
 @dp.callback_query(BookingState.choosing_month, F.data.startswith("month:"))
 async def process_month(callback: CallbackQuery, state: FSMContext):
@@ -301,8 +362,6 @@ async def back_to_months(callback: CallbackQuery, state: FSMContext):
     )
 
 
-# ===================== ШАГ 3: ДЕНЬ =====================
-
 @dp.callback_query(BookingState.choosing_day, F.data.startswith("day:"))
 async def process_day(callback: CallbackQuery, state: FSMContext):
     date_str = callback.data.split(":")[1]
@@ -318,7 +377,6 @@ async def back_to_days(callback: CallbackQuery, state: FSMContext):
     year = data.get("year")
     month = data.get("month")
     if not year or not month:
-        # Если данные устарели (например, после перезапуска бота) — возвращаем к выбору месяца
         await back_to_months(callback, state)
         return
 
@@ -332,8 +390,6 @@ async def back_to_days(callback: CallbackQuery, state: FSMContext):
         reply_markup=kb.days_keyboard(year, month),
     )
 
-
-# ===================== ШАГ 4: ВРЕМЯ =====================
 
 @dp.callback_query(BookingState.choosing_time, F.data.startswith("time:"))
 async def process_time(callback: CallbackQuery, state: FSMContext):
@@ -370,8 +426,6 @@ async def back_to_times(callback: CallbackQuery, state: FSMContext):
     await show_time_selection(callback, state, date_str)
 
 
-# ===================== ШАГ 5: ПОДТВЕРЖДЕНИЕ И СОХРАНЕНИЕ =====================
-
 @dp.callback_query(BookingState.confirming, F.data == "confirm:yes")
 async def confirm_booking(callback: CallbackQuery, state: FSMContext):
     data = await state.get_data()
@@ -401,6 +455,25 @@ async def confirm_booking(callback: CallbackQuery, state: FSMContext):
             client_name=client_name,
             tg_username=tg_username,
         )
+
+        # Оповещаем администратора о новой записи в боте!
+        if CURRENT_ADMIN_CHAT_ID:
+            try:
+                await bot_instance.send_message(
+                    chat_id=CURRENT_ADMIN_CHAT_ID,
+                    text=(
+                        f"⚡ <b>НОВАЯ ЗАПИСЬ ЧЕРЕЗ БОТА!</b>\n\n"
+                        f"👤 Клиент: <b>{client_name}</b> ({tg_username})\n"
+                        f"💆 Услуга: {service}\n"
+                        f"📅 Дата: {format_date_ru(date_str)}\n"
+                        f"⏰ Время: {time_str}\n\n"
+                        f"Запись уже внесена в расписание на Яндекс Диске!"
+                    ),
+                    parse_mode="HTML"
+                )
+            except Exception as e:
+                logging.warning(f"Не удалось отправить уведомление админу: {e}")
+
     except Exception as exc:
         logging.exception("Ошибка при сохранении записи")
         await callback.message.edit_text(
@@ -426,6 +499,32 @@ async def confirm_booking(callback: CallbackQuery, state: FSMContext):
     )
 
 
+# ===================== ОБРАБОТКА ЗАЯВОК С САЙТА (АДМИНКА) =====================
+
+@dp.callback_query(F.data.startswith("lead:claim:"))
+async def handle_claim_lead(callback: CallbackQuery):
+    """Когда администратор нажимает 'Взял в работу'."""
+    await callback.answer("Заявка взята в работу!")
+    admin_name = callback.from_user.full_name or f"@{callback.from_user.username}"
+    original_text = callback.message.html_text
+
+    # Обновляем текст сообщения
+    new_text = (
+        f"{original_text}\n\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"✅ <b>ВЗЯТО В РАБОТУ</b>\n"
+        f"Ответственный менеджер: <b>{admin_name}</b>\n"
+        f"Время ответа: {datetime.now().strftime('%H:%M:%S')}"
+    )
+
+    # Оставляем только кнопку звонка
+    await callback.message.edit_text(
+        new_text,
+        parse_mode="HTML",
+        reply_markup=callback.message.reply_markup
+    )
+
+
 @dp.callback_query(F.data == "ignore")
 async def ignore_callback(callback: CallbackQuery):
     await callback.answer()
@@ -442,14 +541,118 @@ async def cancel_booking(callback: CallbackQuery, state: FSMContext):
     await show_main_menu(callback, state, edit=True)
 
 
-# ===================== ЗАПУСК =====================
+# ===================== ВЕБ-СЕРВЕР ДЛЯ ПРИЕМА ЛИДОВ С САЙТА =====================
+
+async def handle_lead_api(request: web.Request) -> web.Response:
+    """Принимает POST-запрос с сайта и моментально отправляет карточку в Telegram админа."""
+    # Обработка CORS preflight
+    if request.method == "OPTIONS":
+        return web.Response(headers={
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+        })
+
+    try:
+        data = await request.json()
+    except Exception:
+        return web.Response(text="Invalid JSON", status=400)
+
+    name = data.get("name", "Не указано")
+    phone = data.get("phone", "Не указано")
+    service = data.get("service", "Не выбрано")
+    preferred_time = data.get("time", "Уточнить")
+    date_str = data.get("date", datetime.now().strftime("%Y-%m-%d %H:%M"))
+
+    clean_phone = "".join(filter(str.isdigit, phone))
+    wa_link = f"https://wa.me/{clean_phone}" if clean_phone else "#"
+    tel_link = f"tel:+{clean_phone}" if clean_phone else "#"
+
+    message_text = (
+        "🔥 <b>НОВАЯ ЗАЯВКА С САЙТА!</b>\n\n"
+        f"👤 <b>Клиент:</b> {html.escape(name)}\n"
+        f"📱 <b>Телефон:</b> <code>{html.escape(phone)}</code>\n"
+        f"💆 <b>Услуга:</b> {html.escape(service)}\n"
+        f"🕒 <b>Желаемое время:</b> {html.escape(preferred_time)}\n"
+        f"📅 <b>Время заявки:</b> {date_str}"
+    )
+
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="📞 Позвонить", url=tel_link),
+            InlineKeyboardButton(text="💬 WhatsApp", url=wa_link)
+        ],
+        [
+            InlineKeyboardButton(text="✅ Взял в работу", callback_data=f"lead:claim:{Date_now()}")
+        ]
+    ])
+
+    if CURRENT_ADMIN_CHAT_ID:
+        try:
+            await bot_instance.send_message(
+                chat_id=CURRENT_ADMIN_CHAT_ID,
+                text=message_text,
+                parse_mode="HTML",
+                reply_markup=keyboard
+            )
+            logging.info(f"Лид от {name} успешно отправлен администратору {CURRENT_ADMIN_CHAT_ID}")
+        except Exception as exc:
+            logging.error(f"Не удалось отправить лид в Telegram: {exc}")
+
+    # Сохраняем заявку с сайта в нашу Excel-таблицу!
+    try:
+        await asyncio.to_thread(
+            sheets.add_booking,
+            service=f"[САЙТ] {service}",
+            date_str=datetime.now().strftime("%Y-%m-%d"),
+            time_str=preferred_time[:10] if preferred_time else "Заявка",
+            client_name=name,
+            tg_username=f"тел: {phone}",
+        )
+    except Exception as e:
+        logging.warning(f"Ошибка сохранения лида с сайта в таблицу: {e}")
+
+    return web.json_response(
+        {"status": "ok", "message": "Lead received"},
+        headers={"Access-Control-Allow-Origin": "*"}
+    )
+
+
+def Date_now() -> int:
+    import time
+    return int(time.time())
+
+
+async def start_web_server():
+    """Запускает фоновый локальный веб-сервер aiohttp на порту 8080."""
+    app = web.Application()
+    app.router.add_post("/api/lead", handle_lead_api)
+    app.router.add_options("/api/lead", handle_lead_api)
+
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", WEB_PORT)
+    await site.start()
+    logging.info(f"Веб-сервер приема заявок с сайта запущен на порту {WEB_PORT}")
+
+
+# ===================== ТОЧКА ВХОДА =====================
 
 async def main():
+    global bot_instance
     if not BOT_TOKEN:
         raise ValueError("Не задан BOT_TOKEN в файле .env")
-    bot = Bot(token=BOT_TOKEN)
+
+    bot_instance = Bot(token=BOT_TOKEN)
+
+    # 1. Запускаем встроенный веб-сервер для сайта
+    try:
+        await start_web_server()
+    except Exception as e:
+        logging.warning(f"Веб-сервер не запустился (возможно, порт занят): {e}")
+
     logging.info("Бот запущен и готов к работе...")
-    await dp.start_polling(bot)
+    await dp.start_polling(bot_instance)
 
 
 if __name__ == "__main__":
